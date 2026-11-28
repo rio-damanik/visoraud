@@ -1,13 +1,14 @@
 {
   "version": 2,
-  "builds": [
-    { "src": "package.json", "use": "@vercel/static-build", "config": { "distDir": "dist" } }
-  ],
-  "routes": [
-    { "src": "/api/img(.*)", "dest": "/api/img.js" },
-    { "src": "/(.*)", "dest": "/dist/$1" }
-  ],
-  "github": {
-    "silent": false
-  }
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/img.js": {
+      "runtime": "@vercel/node",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
 }
