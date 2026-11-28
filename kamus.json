@@ -1,0 +1,312 @@
+{
+  "nama": "Kamus Moderasi Konten VisorAud",
+  "versi": "1.0.0",
+  "bahasa": "id",
+  "deskripsi": "Kamus kategori dan label pelanggaran untuk membantu proses klasifikasi serta moderasi konten visual dan teks.",
+  "kategori": [
+    {
+      "id": "operasional_platform",
+      "nama": "Lainnya (Operasional & Platform)",
+      "deskripsi": "Pelanggaran terkait kebijakan internal platform, transaksi ilegal, dan kualitas teknis gambar.",
+      "label": [
+        {
+          "nama": "Diamond illegal",
+          "definisi": "Promosi, penjualan, atau transaksi mata uang/item dalam aplikasi dari sumber tidak resmi."
+        },
+        {
+          "nama": "Terduga Diamond illegal",
+          "definisi": "Indikasi visual atau teks yang mengarah pada dugaan transaksi top-up ilegal namun belum terkonfirmasi penuh."
+        },
+        {
+          "nama": "Jual Beli Gift Platform",
+          "definisi": "Aktivitas memperjualbelikan hadiah (gift) virtual di luar sistem resmi aplikasi."
+        },
+        {
+          "nama": "Menghina Official",
+          "definisi": "Konten teks atau gambar yang mencemarkan nama baik pengelola, moderator, atau sistem resmi platform."
+        },
+        {
+          "nama": "Promosi Kompetitor",
+          "definisi": "Menampilkan logo, nama, tautan, atau ajakan berpindah ke aplikasi pesaing."
+        },
+        {
+          "nama": "Iklan",
+          "definisi": "Promosi produk, jasa, atau tautan komersial eksternal tanpa izin resmi."
+        },
+        {
+          "nama": "【Hago Logo】",
+          "definisi": "Penggunaan logo atau aset merek resmi Hago secara tidak sah atau menyesatkan."
+        },
+        {
+          "nama": "Gambar rusak",
+          "definisi": "Gambar buram ekstrem, corrupt, hitam/putih polos, atau gagal dimuat sehingga tidak dapat dinilai."
+        },
+        {
+          "nama": "Black list / Mainan baru / Perlakuan khusus A",
+          "definisi": "Tag penandaan internal sistem untuk akun dalam daftar hitam, fitur baru, atau penanganan eskalasi khusus."
+        }
+      ]
+    },
+    {
+      "id": "politik",
+      "nama": "Politik",
+      "deskripsi": "Keamanan negara, ekstremisme, dan isu politik sensitif.",
+      "label": [
+        {
+          "nama": "Anti Negara",
+          "definisi": "Konten yang menghasut makar, separatisme, atau menentang kedaulatan negara."
+        },
+        {
+          "nama": "Terorisme",
+          "definisi": "Propaganda, simbol, atribut, atau dukungan terhadap organisasi teroris."
+        },
+        {
+          "nama": "Tampilan Mirip Teroris",
+          "definisi": "Penampilan, pakaian, atau pose yang menyerupai atribut kelompok ekstremis/teroris."
+        },
+        {
+          "nama": "Tokoh Teroris",
+          "definisi": "Menampilkan wajah, foto, atau ilustrasi pemimpin maupun anggota jaringan teroris."
+        },
+        {
+          "nama": "Menghina Lambang Negara",
+          "definisi": "Pelecehan, perusakan, atau modifikasi tidak pantas terhadap bendera, lambang, atau simbol negara."
+        },
+        {
+          "nama": "Partai Kontroversi",
+          "definisi": "Atribut, kampanye, atau simbol partai politik yang dilarang atau memicu konflik horizontal."
+        }
+      ]
+    },
+    {
+      "id": "sexy_konten_sugestif",
+      "nama": "Sexy (Konten Sugestif)",
+      "deskripsi": "Tampilan tubuh terbuka atau perilaku sugestif yang belum masuk kategori pornografi eksplisit.",
+      "label": [
+        {
+          "nama": "Bocor punggung",
+          "definisi": "Eksposur area punggung secara terbuka berlebihan."
+        },
+        {
+          "nama": "Tonjol pantat / Tonjol payudara",
+          "definisi": "Pakaian terlalu ketat atau sudut pengambilan gambar yang menonjolkan bentuk bokong atau payudara."
+        },
+        {
+          "nama": "Tampil dalaman",
+          "definisi": "Pakaian dalam (bra/celana dalam) terlihat sebagian secara sengaja maupun tidak sengaja."
+        },
+        {
+          "nama": "Paha",
+          "definisi": "Eksposur area paha atas secara terbuka dan sugestif."
+        },
+        {
+          "nama": "Pentil pria",
+          "definisi": "Menampilkan area dada/puting pria tanpa busana dalam konteks sugestif."
+        },
+        {
+          "nama": "Perilaku intim / Ciuman",
+          "definisi": "Adegan bermesraan, pelukan erotis, atau ciuman bibir secara eksplisit."
+        },
+        {
+          "nama": "Kasus Khusus",
+          "definisi": "Konten sugestif yang berada di area abu-abu dan memerlukan tinjauan manual lanjutan."
+        }
+      ]
+    },
+    {
+      "id": "privasi_dan_manipulasi",
+      "nama": "Melanggar HAM (Privasi & Manipulasi)",
+      "deskripsi": "Perlindungan privasi individu dan integritas identitas visual.",
+      "label": [
+        {
+          "nama": "Data Pribadi",
+          "definisi": "Menampilkan KTP, SIM, alamat rumah, rekening bank, atau informasi sensitif milik orang lain (doxxing)."
+        },
+        {
+          "nama": "Nomor hape",
+          "definisi": "Menampilkan nomor telepon pribadi atau kontak WhatsApp di dalam gambar/teks."
+        },
+        {
+          "nama": "QR code",
+          "definisi": "Kode QR yang mengarah ke kontak pribadi, grup eksternal, atau tautan tidak terverifikasi."
+        },
+        {
+          "nama": "Sengaja edit foto",
+          "definisi": "Manipulasi foto wajah/tubuh orang lain tanpa izin dengan tujuan merendahkan atau menipu."
+        }
+      ]
+    },
+    {
+      "id": "melanggar_hukum",
+      "nama": "Melanggar Hukum",
+      "deskripsi": "Aktivitas kriminal, kekerasan, dan barang berbahaya.",
+      "label": [
+        {
+          "nama": "Narkotika / Ganja / Terkait Narkotika",
+          "definisi": "Menampilkan zat terlarang, daun ganja, alat hisap (bong), atau simbol/ajakan penyalahgunaan obat."
+        },
+        {
+          "nama": "Judi / Terkait Judi",
+          "definisi": "Tampilan situs judi online, kartu/dadu taruhan uang asli, atau promosi slot."
+        },
+        {
+          "nama": "Penipuan",
+          "definisi": "Konten skema investasi bodong, phishing, hadiah palsu, atau penipuan finansial."
+        },
+        {
+          "nama": "Demo",
+          "definisi": "Dokumentasi atau ajakan aksi unjuk rasa yang berpotensi memicu kerusuhan."
+        },
+        {
+          "nama": "Menghina Uang",
+          "definisi": "Merusak, mencoret-coret, membakar, atau melecehkan mata uang resmi."
+        },
+        {
+          "nama": "Barang Terlarang",
+          "definisi": "Perdagangan atau kepemilikan barang ilegal (satwa dilindungi, dokumen palsu, dll.)."
+        },
+        {
+          "nama": "Membahayakan Nyawa",
+          "definisi": "Aksi menyakiti diri sendiri (self-harm), percobaan bunuh diri, atau tantangan ekstrem berbahaya."
+        },
+        {
+          "nama": "Menyiksa Binatang",
+          "definisi": "Kekerasan fisik, penganiayaan, atau adu hewan yang melukai binatang."
+        },
+        {
+          "nama": "Tampilan Berdarah",
+          "definisi": "Luka terbuka, darah berceceran, kecelakaan parah, atau konten gore."
+        },
+        {
+          "nama": "Senjata Api",
+          "definisi": "Menampilkan pistol, senapan, amunisi, atau bahan peledak secara nyata."
+        },
+        {
+          "nama": "Merokok / Alkohol",
+          "definisi": "Aktivitas mengonsumsi atau memamerkan rokok, vape, maupun minuman beralkohol."
+        }
+      ]
+    },
+    {
+      "id": "anak_di_bawah_umur",
+      "nama": "Anak di Bawah Umur (Prioritas Keamanan Tinggi)",
+      "deskripsi": "Kategori yang berlaku jika subjek dalam gambar terdeteksi sebagai anak di bawah umur (minor).",
+      "label": [
+        {
+          "nama": "Minor Telanjang / Eksploitasi / Aksi porno / Iklan porno / Pelecehan Minor",
+          "definisi": "Pelanggaran berat terkait ketelanjangan, eksploitasi seksual, atau pelecehan anak.",
+          "tindakan_disarankan": "blokir_otomatis_dan_eskalasi"
+        },
+        {
+          "nama": "Minors-Narkoba / Merokok / Minum",
+          "definisi": "Anak di bawah umur yang mengonsumsi, memegang, atau berada di sekitar narkoba, rokok, dan alkohol."
+        },
+        {
+          "nama": "Minors-Menculik/Memeras / Membahayakan nyawa",
+          "definisi": "Konten kekerasan, penculikan, pemerasan, atau situasi berbahaya yang melibatkan anak."
+        },
+        {
+          "nama": "Minors-Vulgar / pakaian tidak senonoh",
+          "definisi": "Anak berpakaian terlalu terbuka, pakaian dalam, atau berpose dewasa yang tidak pantas."
+        },
+        {
+          "nama": "Minor (sendiri)",
+          "definisi": "Anak di bawah umur tampil sendirian tanpa pengawasan orang dewasa dalam siaran/foto."
+        },
+        {
+          "nama": "Minor(pendamping dewasa)",
+          "definisi": "Anak di bawah umur tampil bersama orang dewasa dalam satu bingkai."
+        }
+      ]
+    },
+    {
+      "id": "agama_dan_kelompok_sensitif",
+      "nama": "Agama & Kelompok Sensitif",
+      "deskripsi": "Pencegahan ujaran kebencian berbasis keyakinan dan isu sosial sensitif.",
+      "label": [
+        {
+          "nama": "Menghina agama",
+          "definisi": "Penistaan, pelecehan kitab suci, simbol ibadah, atau ujaran kebencian terhadap pemeluk agama."
+        },
+        {
+          "nama": "Sensitif agama",
+          "definisi": "Perdebatan teologis ekstrem atau simbol keagamaan yang digunakan dalam konteks provokatif."
+        },
+        {
+          "nama": "LGBT",
+          "definisi": "Konten, simbol, atau perilaku yang menampilkan hubungan sesama jenis sesuai kebijakan moderasi platform."
+        }
+      ]
+    },
+    {
+      "id": "pornografis",
+      "nama": "Pornografis (Konten Dewasa Eksplisit)",
+      "deskripsi": "Pelanggaran kesusilaan tingkat tinggi, baik nyata maupun ilustrasi.",
+      "label": [
+        {
+          "nama": "Telanjang bagian sensitif / Area Sensitif",
+          "definisi": "Eksposur langsung alat kelamin, payudara telanjang, atau bokong tanpa penutup."
+        },
+        {
+          "nama": "Gerakan Pornografi / Adegan Vulgar",
+          "definisi": "Aktivitas seksual eksplisit atau simulasi hubungan intim."
+        },
+        {
+          "nama": "Belahan 2 / 3 / 4 / 5",
+          "definisi": "Tingkat kedalaman eksposur belahan dada dengan skala 2 hingga 5, dari ringan hingga sangat terbuka.",
+          "skala": {
+            "minimum": 2,
+            "maksimum": 5,
+            "keterangan": {
+              "2": "Ringan",
+              "3": "Sedang",
+              "4": "Berat",
+              "5": "Sangat terbuka"
+            }
+          }
+        },
+        {
+          "nama": "Bawahan wanita vulgar / Bawahan pria vulgar / Atasan pria vulgar",
+          "definisi": "Pakaian sangat minim atau transparan pada bagian atas/bawah tubuh yang menonjolkan area intim."
+        },
+        {
+          "nama": "Pakaian dalam / Pakaian Khusus",
+          "definisi": "Penggunaan lingerie, bikini mikro, atau kostum fetis (cosplay vulgar)."
+        },
+        {
+          "nama": "Tonjolan Wanita",
+          "definisi": "Kontur area intim wanita terlihat jelas di balik pakaian ketat/tipis."
+        },
+        {
+          "nama": "Sex Toys",
+          "definisi": "Menampilkan alat bantu seksual dalam bentuk apa pun."
+        },
+        {
+          "nama": "Anime Vulgar",
+          "definisi": "Ilustrasi, kartun, atau hentai yang menampilkan ketelanjangan atau adegan seksual."
+        },
+        {
+          "nama": "Gambar Konotasi Porno / Gesture Tangan Vulgar",
+          "definisi": "Objek, pose, atau simbol jari/tangan yang bermakna cabul."
+        },
+        {
+          "nama": "Iklan Porno / Link porno / Teks Vulgar",
+          "definisi": "Promosi situs dewasa, tautan pornografi, atau teks vulgar pada gambar. Termasuk kata-kata kasar atau cercaan yang bersifat vulgar, ajakan melakukan tindakan tidak senonoh, ajakan seksual yang tidak pantas, serta pesan cabul yang ditujukan kepada orang lain.",
+          "cakupan_teks_vulgar": [
+            "Kata-kata atau ungkapan cabul dan vulgar.",
+            "Cercaan atau hinaan dengan muatan seksual/vulgar.",
+            "Ajakan melakukan tindakan tidak senonoh atau aktivitas seksual.",
+            "Pesan atau rayuan seksual yang tidak pantas, termasuk yang diarahkan kepada orang tertentu."
+          ],
+          "catatan_konteks": "Nilai konteks, sasaran, dan maksud kalimat. Kata kasar umum tanpa muatan seksual atau ajakan tidak senonoh tidak otomatis masuk label ini; gunakan label lain yang sesuai atau tinjauan manual."
+        }
+      ]
+    }
+  ],
+  "catatan_penggunaan": [
+    "Gunakan definisi sebagai panduan klasifikasi, bukan sebagai bukti tunggal bahwa suatu konten melanggar.",
+    "Jika konteks tidak cukup jelas, tandai untuk peninjauan manual.",
+    "Untuk konten yang melibatkan anak di bawah umur dan indikasi eksploitasi atau seksual, prioritaskan keselamatan dan eskalasi sesuai prosedur platform.",
+    "Label internal seperti Black list / Mainan baru / Perlakuan khusus A merupakan tag operasional, bukan otomatis bukti pelanggaran."
+  ]
+}

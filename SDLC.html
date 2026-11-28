@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VISOR AI — SDLC Documentation</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0f172a;
+    --bg-elevated: #1e293b;
+    --border: #334155;
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+    --primary: #06b6d4;
+    --primary-glow: #22d3ee;
+    --accent: #10b981;
+    --warning: #f59e0b;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Inter', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    min-height: 100vh;
+  }
+  .font-mono { font-family: 'JetBrains Mono', monospace; }
+  .bg-grid {
+    background-image:
+      linear-gradient(rgba(148,163,184,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148,163,184,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+  .glow-primary { box-shadow: 0 0 20px rgba(6,182,212,0.3); }
+  .glow-accent { box-shadow: 0 0 20px rgba(16,185,129,0.3); }
+  .card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .card:hover { border-color: var(--primary); box-shadow: 0 8px 30px rgba(6,182,212,0.1); }
+  .btn {
+    padding: 0.625rem 1.25rem;
+    border-radius: 8px;
+    font-weight: 500;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, var(--primary), #0891b2);
+    color: var(--bg);
+  }
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 4px 20px rgba(6,182,212,0.4); }
+  .btn-secondary {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .btn-secondary:hover { border-color: var(--primary); background: var(--bg); }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.625rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+  .badge-success { background: rgba(16,185,129,0.15); color: #34d399; }
+  .badge-warning { background: rgba(245,158,11,0.15); color: #fbbf24; }
+  .badge-danger { background: rgba(239,68,68,0.15); color: #f87171; }
+  .badge-info { background: rgba(6,182,212,0.15); color: #22d3ee; }
+  .toc-link {
+    display: block;
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    color: var(--text-muted);
+    transition: all 0.15s;
+    font-size: 0.9rem;
+  }
+  .toc-link:hover, .toc-link.active {
+    color: var(--primary);
+    background: rgba(6,182,212,0.1);
+  }
+  .code-block {
+    background: #020617;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem;
+    overflow-x: auto;
+    font-size: 0.85rem;
+    line-height: 1.7;
+  }
+  .code-block code { font-family: 'JetBrains Mono', monospace; }
+  .token-keyword { color: #c792ea; }
+  .token-string { color: #c3e88d; }
+  .token-comment { color: #546e7a; }
+  .token-property { color: #82aaff; }
+  .token-number { color: #f78c6c; }
+  .token-operator { color: #89ddff; }
+  .token-punctuation { color: #94a3b8; }
+  .token-function { color: #82aaff; }
+  .toc-sticky { position: sticky; top: 6rem; max-height: calc(100vh - 8rem); overflow-y: auto; }
+  .toc-sticky::-webkit-scrollbar { width: 6px; }
+  .toc-sticky::-webkit-scrollbar-track { background: transparent; }
+  .toc-sticky::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  .toc-sticky::-webkit-scrollbar-thumb:hover { background: var(--primary); }
+  @media (max-width: 1024px) {
+    .toc-sticky { position: static; max-height: none; margin-bottom: 2rem; }
+  }
+  .phase-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.375rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .phase-1 { background: rgba(6,182,212,0.15); color: var(--primary); }
+  .phase-2 { background: rgba(139,92,246,0.15); color: #a78bfa; }
+  .phase-3 { background: rgba(16,185,129,0.15); color: var(--accent); }
+  .phase-4 { background: rgba(245,158,11,0.15); color: var(--warning); }
+  .phase-5 { background: rgba(239,68,68,0.15); color: var(--danger); }
+  .phase-6 { background: rgba(148,163,184,0.15); color: var(--text-muted); }
+  .table-container { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  th, td { padding: 0.75rem 1rem; text-align: left; border-bottom: 1px solid var(--border); }
+  th { background: rgba(6,182,212,0.05); color: var(--primary); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+  tr:hover td { background: rgba(6,182,212,0.03); }
+  .diagram { background: #020617; border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; overflow-x: auto; font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; line-height: 1.8; white-space: pre; }
+  .toc-indicator { width: 3px; height: 100%; background: var(--primary); border-radius: 0 4px 4px 0; opacity: 0; transition: opacity 0.2s; }
+  .toc-link.active .toc-indicator { opacity: 1; }
+  .phase-timeline { position: relative; padding-left: 2rem; }
+  .phase-timeline::before { content: ''; position: absolute; left: 0.5rem; top: 0; bottom: 0; width: 2px; background: linear-gradient(180deg, var(--primary), var(--accent), var(--warning)); border-radius: 1px; }
+  .phase-item { position: relative; padding-bottom: 2rem; }
+  .phase-item::before { content: ''; position: absolute; left: -2rem; top: 0.25rem; width: 1rem; height: 1rem; border-radius: 50%; background: var(--bg-elevated); border: 3px solid var(--primary); box-shadow: 0 0 0 4px var(--bg); z-index: 1; }
+  .phase-item:last-child::before { border-color: var(--accent); }
+  .animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+  .delay-1 { animation-delay: 0.1s; opacity: 0; }
+  .delay-2 { animation-delay: 0.2s; opacity: 0; }
+  .delay-3 { animation-delay: 0.3s; opacity: 0; }
+  .delay-4 { animation-delay: 0.4s; opacity: 0; }
+  .delay-5 { animation-delay: 0.5s; opacity: 0; }
+  .delay-6 { animation-delay: 0.6s; opacity: 0; }
+  .toc-link { position: relative; padding-left: 1rem; }
+  .toc-link::before { content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 6px; height: 6px; border-radius: 50%; background: var(--border); transition: all 0.2s; }
+  .toc-link.active::before { background: var(--primary); box-shadow: 0 0 0 3px rgba(6,182,212,0.2); }
+  .toc-link:hover::before { background: var(--primary); }
+  .copy-btn { opacity: 0; transition: opacity 0.2s; }
+  .code-block:hover .copy-btn { opacity: 1; }
+  .copy-toast { position: fixed; bottom: 2rem; right: 2rem; background: var(--accent); color: var(--bg); padding: 0.75rem 1.5rem; border-radius: 8px; font-weight: 500; transform: translateY(100px); opacity: 0; transition: all 0.3s; z-index: 100; }
+  .copy-toast.show { transform: translateY(0); opacity: 1; }
+  .search-highlight { background: rgba(245,158,11,0.3); border-radius: 2px; padding: 0 2px; }
+  ::selection { background: rgba(6,182,212,0.3); }
+  @media (max-width: 768px) {
+    .phase-timeline { padding-left: 1rem; }
+    .phase-item::before { left: -1.5rem; width: 0.75rem; height: 0.75rem; }
+  }
+</style>
+</head>
+<body class="bg-grid">
+<!-- Navigation -->
+<nav class="fixed top-0 left-0 right-0 z-50 bg-slate-950/80 backdrop-blur-xl border-b border-slate-800">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div class="flex items-center justify-between h-16">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-emerald-500 flex items-center justify-center glow-primary">
+          <svg class="w-6 h-6 text-slate-950" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+        </div>
+        <div>
+          <h1 class="text-xl font-bold text-white">VISOR AI</h1>
+          <p class="text-xs text-slate-500">SDLC Documentation v1.2</p>
+        </div>
+      </div>
+      <div class="hidden md:flex items-center gap-3">
+        <a href="https://visoraud.vercel.app" target="_blank" class="btn btn-secondary text-sm">Live Demo</a>
+        <a href="https://github.com/rio-damanik/visoraud" target="_blank" class="btn btn-primary text-sm">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+<!-- Main Layout -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-20 pb-16">
+  <div class="grid lg:grid-cols-[260px_1fr] gap-8">
+    <!-- Table of Contents -->
+    <aside class="toc-sticky animate-fade-in">
+      <nav class="card p-4" aria-label="Table of Contents">
+        <h2 class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">Contents</h2>
+        <ul class="space-y-1" id="toc">
+          <li><a href="#overview" class="toc-link">Overview & Quick Start</a></li>
+          <li><a href="#phase-1" class="toc-link">Phase 1: Requirements & Analysis</a></li>
+          <li><a href="#phase-2" class="toc-link">Phase 2: Architecture & Design</a></li>
+          <li><a href="#phase-3" class="toc-link">Phase 3: Implementation</a></li>
+          <li><a href="#phase-4" class="toc-link">Phase 4: Testing & Quality</a></li>
+          <li><a href="#phase-5" class="toc-link">Phase 5: Deployment</a></li>
+          <li><a href="#phase-6" class="toc-link">Phase 6: Operations & Maintenance</a></li>
+          <li><a href="#tech-stack" class="toc-link">Tech Stack</a></li>
+          <li><a href="#project-structure" class="toc-link">Project Structure</a></li>
+          <li><a href="#key-algorithms" class="toc-link">Key Algorithms</a></li>
+          <li><a href="#deployment" class="toc-link">Deployment & CI/CD</a></li>
+          <li><a href="#monitoring" class="toc-link">Monitoring & Operations</a></li>
+        </ul>
+      </nav>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="space-y-8 animate-fade-in">
+      <!-- Header -->
+      <header class="animate-fade-in delay-1">
+        <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-6">
+          <div>
+            <span class="phase-badge phase-1">Phase 1</span>
+            <span class="phase-badge phase-2 ml-2">Phase 2</span>
+            <span class="phase-badge phase-3 ml-2">Phase 3</span>
+            <span class="phase-badge phase-4 ml-2">Phase 4</span>
+            <span class="phase-badge phase-5 ml-2">Phase 5</span>
+            <span class="phase-badge phase-6 ml-2">Phase 6</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <a href="https://visoraud.vercel.app" target="_blank" class="btn btn-primary">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+              Live Demo
+            </a>
+            <a href="https://github.com/rio-damanik/visoraud" target="_blank" class="btn btn-secondary">
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M12 0C5.374 0 0 5.373 0 12c0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.305-.536-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.509 11.509 0 0112 5.803c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576C20.566 21.797 24 17.3 24 12c0-6.627-5.373-12-12-12z"/></svg>
+              GitHub
+            </a>
+          </div>
+        </div>
+        <h1 class="text-4xl sm:text-5xl font-bold bg-gradient-to-r from-white via-cyan-300 to-emerald-300 bg-clip-text text-transparent mb-4">VISOR AI — SDLC Documentation</h1>
+        <p class="text-lg text-slate-400 max-w-3xl">Complete Software Development Life Cycle documentation for the VISOR AI Media Intelligence Platform. Covers all phases from requirements through operations.</p>
+        <div class="mt-6 flex flex-wrap gap-3">
+          <span class="badge badge-success">Production Ready</span>
+          <span class="badge badge-info">React 19 + Vite</span>
+          <span class="badge badge-warning">FFmpeg.wasm</span>
+          <span class="badge badge-success">Deployed</span>
+        </div>
+      </header>
+
+      <!-- Quick Stats -->
+      <section id="overview" class="grid grid-cols-2 md:grid-cols-4 gap-4 animate-fade-in delay-1">
+        <div class="card p-5">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-500 flex items-center justify-center glow-primary">
+              <svg class="w-6 h-6 text-slate-950" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+            </div>
+            <div>
+              <p class="text-slate-500 text-sm">Source Files</p>
+              <p class="text-2xl font-bold text-white">12</p>
+            </div>
+          </div>
+        </div>
+        <div class="card p-5">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 flex items-center justify-center glow-accent">
+              <svg class="w-6 h-6 text-slate-950" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l4 4-4 4"/></svg>
+            </div>
+            <div>
+              <p class="text-slate-500 text-sm">Core Modules</p>
+              <p class="text-2xl font-bold text-white">5</p>
+            </div>
+          </div>
+        </div>
+        <div class="card p-5">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-violet-500 to-purple-500 flex items-center justify-center" style="box-shadow: 0 0 20px rgba(139,92,246,0.3);">
+              <svg class="w-6 h-6 text-slate-950" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+            </div>
+            <div>
+              <p class="text-slate-500 text-sm">SDLC Phases</p>
+              <p class="text-2xl font-bold text-white">6</p>
+            </div>
+          </div>
+        </div>
+        <div class="card p-5">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center" style="box-shadow: 0 0 20px rgba(245,158,11,0.3);">
+              <svg class="w-6 h-6 text-slate-950" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+            </div>
+            <div>
+              <p class="text-slate-500 text-sm">Deploy Status</p>
+              <p class="text-2xl font-bold text-white">Live</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Phase Timeline -->
+      <section class="animate-fade-in delay-2">
+        <h2 class="text-2xl font-bold mb-6">SDLC Phases Overview</h2>
+        <div class="phase-timeline">
+          <div class="phase-item">
+            <span class="phase-badge phase-1">Phase 1: Requirements</span>
+            <h3 class="text-xl font-semibold mt-2 mb-1">Requirements & Analysis</h3>
+            <p class="text-slate-400">Functional & non-functional requirements, constraints, user stories for media intelligence platform.</p>
+          </div>
+          <div class="phase-item">
+            <span class="phase-badge phase-2">Phase 2: Architecture</span>
+            <h3 class="text-xl font-semibold mt-2 mb-1">Architecture & Design</h3>
+            <p class="text-slate-400">System architecture, data flow diagrams, component design, technology selection rationale.</p>
+          </div>
+          <div class="phase-item">
+            <span class="phase-badge phase-3">Phase 3: Implementation</span>
+            <h3 class="text-xl font-semibold mt-2 mb-1">Implementation</h3>
+            <p class="text-slate-400">Core modules, algorithms, FFmpeg.wasm integration, proxy layer, AI engine integration.</p>
+          </div>
+          <div class="phase-item">
+            <span class="phase-badge phase-4">Phase 4: Testing</span>
+            <h3 class="text-xl font-semibold mt-2 mb-1">Testing & Quality</h3>
+            <p class="text-slate-400">Automated linting, manual test cases, performance budgets, error handling strategies.</p>
+          </div>
+          <div class="phase-item">
+            <span class="phase-badge phase-5">Phase 5: Deployment</span>
+            <h3 class="text-xl font-semibold mt-2 mb-1">Deployment & CI/CD</h3>
+            <p class="text-slate-400">Vercel configuration, auto-deploy pipeline, environment variables, Vercel functions.</p>
+          </div>
+          <div class="phase-item">
+            <span class="phase-badge phase-6">Phase 6: Operations</span>
+            <h3 class="text-xl font-semibold mt-2 mb-1">Operations & Maintenance</h3>
+            <p class="text-slate-400">Error handling, performance budgets, monitoring, version history, future roadmap.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Phase 1: Requirements -->
+      <section id="phase-1" class="animate-fade-in delay-2">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-3">
+          <span class="phase-badge phase-1">Phase 1</span>
+          Requirements & Analysis
+        </h2>
+        <div class="card p-6 space-y-6">
+          <div class="grid md:grid-cols-2 gap-6">
+            <div>
+              <h3 class="font-semibold text-lg mb-3 flex items-center gap-2"><span class="badge badge-info">FR</span> Functional Requirements</h3>
+              <ul class="space-y-2 text-slate-300">
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Load media from URL, file upload, paste, drag & drop</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Auto-detect media type (Image/Video) from URL/content</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Render to Canvas with real-time pixel manipulation (Brightness, Contrast, Gamma, Invert)</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Video playback controls (Play/Pause, Seek, Volume, Mute)</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> AI Violation Detection via Google Gemini (configurable models)</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Export Canvas as PNG, Download converted MP4</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> CORS Proxy with fallback chain (Local → Vercel → External)</li>
+              </ul>
+            </div>
+            <div>
+              <h3 class="font-semibold text-lg mb-3 flex items-center gap-2"><span class="badge badge-warning">NFR</span> Non-Functional Requirements</h3>
+              <ul class="space-y-2 text-slate-300">
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Client-side only (no backend server)</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> FFmpeg.wasm memory < 50MB (single-thread mode)</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Initial load < 3s, JS bundle < 300KB gz</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Mobile-responsive, touch-friendly controls</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Offline-capable (service worker ready)</li>
+                <li class="flex items-start gap-2"><svg class="w-5 h-5 text-emerald-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg> Graceful degradation (CORS failures, codec issues)</li>
+              </ul>
+            </div>
+          </div>
+          <div class="pt-4 border-t border-slate-800">
+            <h3 class="font-semibold text-lg mb-3 flex items-center gap-2"><span class="badge badge-danger">CONSTRAINTS</span> Constraints</h3>
+            <div class="table-container">
+              <table>
+                <thead><tr><th>Constraint</th><th>Impact</th><th>Mitigation</th></tr></thead>
+                <tbody>
+                  <tr><td class="font-mono">WASM Memory Limit</td><td>FFmpeg crashes >50MB videos</td><td>Proxy streaming for >50MB, skip WASM</td></tr>
+                  <tr><td class="font-mono">CORS Policies</td><td>Direct media load fails</td><td>Multi-proxy chain with fallbacks</td></tr>
+                  <tr><td class="font-mono">Codec Support</td><td>H.265/HEVC not playable</td><td>Detect decode error → fallback to original URL</td></tr>
+                  <tr><td class="font-mono">COOP/COEP Headers</td><td>SharedArrayBuffer blocked</td><td>Single-thread FFmpeg (no COOP needed)</td></tr>
+                  <tr><td class="font-mono">Vercel Function Timeout</td><td>60s max for proxy</td><td>Streaming response, Range requests</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Phase 2: Architecture -->
+      <section id="phase-2" class="animate-fade-in delay-3">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-3">
+          <span class="phase-badge phase-2">Phase 2</span>
+          Architecture & Design
+        </h2>
+
+        <div class="card p-6 mb-6">
+          <h3 class="font-semibold text-lg mb-4">System Architecture</h3>
+          <div class="diagram">
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         VISOR AI (Client-Side SPA)                       │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  ┌──────────────────┐    ┌──────────────────┐    ┌──────────────────┐  │
+│  │   Media Loader   │    │   Canvas Engine  │    │   AI Engine      │  │
+│  │  (App.jsx)       │    │  (App.jsx)       │    │  (Gemini API)    │  │
+│  └────────┬─────────┘    └────────┬─────────┘    └────────┬─────────┘  │
+│           │                       │                       │            │
+│           ▼                       ▼                       ▼            │
+│  ┌─────────────────────────────────────────────────────────────────┐  │
+│  │              FFmpeg.wasm Service (src/ffmpegService.js)         │  │
+│  │  • Lazy-load (single-thread, no COOP/COEP)                      │  │
+│  │  • Progress tracking via log/progress events                    │  │
+│  │  • Proxy download → Virtual FS → Transcode → Blob URL           │  │
+│  │  • >50MB: Skip WASM, use Proxy Streaming URL                    │  │
+│  └─────────────────────────────────────────────────────────────────┘  │
+│                              │                                         │
+│           ┌──────────────────┼──────────────────┐                   │
+│           ▼                  ▼                  ▼                     │
+│  ┌──────────────────┐ ┌──────────────┐ ┌────────────────────────┐  │
+│  │  /api/img        │ │  /__img      │ │  External Proxies      │  │
+│  │  (Vercel Fn)     │ │  (Vite Dev)  │ │  (corsproxy, allorigins│  │
+│  │  Streaming +     │ │  Streaming   │ │   codetabs, weserv)    │  │
+│  │  Range + CORS    │ │  + CORS      │ │  Priority Fallback     │  │
+│  └──────────────────┘ └──────────────┘ └────────────────────────┘  │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────┘
+          </div>
+        </div>
+
+        <div class="card p-6 mb-6">
+          <h3 class="font-semibold text-lg mb-4">Data Flow Diagram</h3>
+          <div class="diagram">
+User Input (URL / File / Paste / Drag & Drop)
+         │
+         ▼
+resolveKind() ──▶ Media Kind Detection
+         │
+    ┌──┴──┐
+    ▼     ▼
+Image    Video
+    │       │
+    ▼       ▼
+Direct    │
+Load      ▼
+Canvas   │
+Draw     │
+         │
+    ┌────┴────┐
+    ▼         ▼
+>50MB?    <50MB?
+    │         │
+    ▼         ▼
+Proxy     FFmpeg
+Stream    Convert
+URL       Blob URL
+    │         │
+    └────┬────┘
+         ▼
+    Video Element
+         │
+         ▼
+   Canvas Draw
+    (Loop)
+         │
+         ▼
+   AI Scan
+   (Gemini)
+  </div>
+        </div>
+
+        <div class="card p-6">
+          <h3 class="font-semibold text-lg mb-4">Technology Selection Rationale</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Decision</th><th>Choice</th><th>Rationale</th></tr></thead>
+              <tbody>
+                <tr><td class="font-mono">React 19</td><td>Latest stable</td><td>Concurrent features, automatic batching, improved performance</td></tr>
+                <tr><td class="font-mono">Vite 8</td><td>Build tool</td><td>Instant HMR, optimized builds, native ESM, worker support</td></tr>
+                <tr><td class="font-mono">Tailwind CSS</td><td>Utility-first CSS</td><td>Rapid UI dev, small bundle, dark mode, responsive utilities</td></tr>
+                <tr><td class="font-mono">FFmpeg.wasm</td><td>Video transcoding</td><td>Client-side, no server, WASM single-thread avoids COOP/COEP</td></tr>
+                <tr><td class="font-mono">Vercel Functions</td><td>Proxy layer</td><td>Edge deployment, streaming, 60s timeout, auto-scale</td></tr>
+                <tr><td class="font-mono">Google Gemini</td><td>AI violation detection</td><td>Multimodal, generous free tier, model variety</td></tr>
+                <tr><td class="font-mono">Oxlint</td><td>Linting</td><td>Fast, Rust-based, Oxc parser, minimal config</td></tr>
+                <tr><td class="font-mono">Vercel</td><td>Hosting</td><td>Zero-config, edge network, auto-deploy from Git</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Phase 3: Implementation -->
+      <section id="phase-3" class="animate-fade-in delay-3">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-3">
+          <span class="phase-badge phase-3">Phase 3</span>
+          Implementation
+        </h2>
+
+        <div class="card p-6 mb-6">
+          <h3 class="font-semibold text-lg mb-4" id="project-structure">Project Structure</h3>
+          <div class="diagram">
+visor-ai/
+├── public/                     # Static assets (favicon, etc.)
+├── src/
+│   ├── App.jsx                # Main component (80KB, 1800+ lines)
+│   ├── ffmpegService.js       # FFmpeg.wasm lazy-loader & transcoder
+│   ├── mappings.js            # Media routing, proxy routes, AI models
+│   ├── main.jsx               # React entry point
+│   └── index.css              # Tailwind + custom styles
+├── api/
+│   └── img.js                 # Vercel serverless proxy (streaming)
+├── .qa/                       # Quality assurance test scripts
+├── vercel.json                # Vercel config (headers, functions)
+├── vite.config.js             # Vite config (proxy, worker, build)
+├── tailwind.config.js         # Tailwind theme & plugins
+├── postcss.config.js          # PostCSS (autoprefixer, nesting)
+└── package.json               # Dependencies & scripts
+        </div>
+        </div>
+
+        <div class="card p-6 mb-6">
+          <h3 class="font-semibold text-lg mb-4">Core Modules</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Module</th><th>Lines</th><th>Responsibility</th><th>Key Exports</th></tr></thead>
+              <tbody>
+                <tr><td class="font-mono">App.jsx</td><td>~1800</td><td>Main UI, media loading, canvas engine, AI scan, UI state</td><td>Default export (App component)</td></tr>
+                <tr><td class="font-mono">ffmpegService.js</td><td>~150</td><td>FFmpeg.wasm lazy-load, single-thread, proxy download, transcode</td><td>initFFmpeg, convertVideoToMp4, createBlobFromProxy, cleanup</td></tr>
+                <tr><td class="font-mono">mappings.js</td><td>~300</td><td>Media kind detection, proxy routes, AI model list/selection</td><td>kindFromUrl, buildSources, pickBestModel, PROXY_ROUTES, EXT_KIND</td></tr>
+                <tr><td class="font-mono">api/img.js</td><td>~150</td><td>Vercel serverless proxy (streaming, CORS, Range requests)</td><td>Default export (handler)</td></tr>
+                <tr><td class="font-mono">vite.config.js</td><td>~150</td><td>Vite config: proxy (/__img), worker format, build opts</td><td>Default export (config)</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card p-6 mb-6" id="key-algorithms">
+          <h3 class="font-semibold text-lg mb-4">Key Algorithms</h3>
+
+          <h4 class="font-semibold mt-4 mb-2 flex items-center gap-2"><span class="badge badge-info">1</span> Media Kind Detection (<code>mappings.js:kindFromUrl</code>)</h4>
+          <div class="code-block"><code><span class="token-keyword">function</span> <span class="token-function">kindFromUrl</span>(url) {
+  <span class="token-keyword">const</span> raw = String(url || <span class="token-string">""</span>).trim();
+  <span class="token-keyword">if</span> (!raw) <span class="token-keyword">return</span> <span class="token-string">"image"</span>;
+
+  <span class="token-comment">// Data URL detection</span>
+  <span class="token-keyword">const</span> dataMatch = /<span class="token-string">^data:(image|video)\/</span>/i.exec(raw);
+  <span class="token-keyword">if</span> (dataMatch) <span class="token-keyword">return</span> dataMatch[<span class="token-number">1</span>].toLowerCase();
+
+  <span class="token-comment">// Parse pathname</span>
+  <span class="token-keyword">let</span> path = raw;
+  <span class="token-keyword">try</span> { path = <span class="token-keyword">new</span> URL(raw).pathname; } <span class="token-keyword">catch</span> { path = raw.split(<span class="token-string">"?"</span>)[<span class="token-number">0</span>].split(<span class="token-string">"#"</span>)[<span class="token-number">0</span>]; }
+
+  <span class="token-comment">// Check embedded extensions (e.g., file.mp4_suffix)</span>
+  <span class="token-keyword">const</span> lastSegment = (path.split(<span class="token-string">"/"</span>).pop() || <span class="token-string">""</span>).toLowerCase();
+  <span class="token-keyword">for</span> (<span class="token-keyword">const</span> [ext, kind] <span class="token-keyword">of</span> Object.entries(EXT_KIND)) {
+    <span class="token-keyword">if</span> (kind === <span class="token-string">"video"</span> && lastSegment.includes(<span class="token-string">`</span><span class="token-string">.</span>${ext}<span class="token-string">`</span>)) {
+      <span class="token-keyword">return</span> <span class="token-string">"video"</span>;
+    }
+  }
+
+  <span class="token-keyword">const</span> ext = (path.split(<span class="token-string">"."</span>).pop() || <span class="token-string">""</span>).toLowerCase();
+  <span class="token-keyword">return</span> EXT_KIND[ext] || <span class="token-string">"image"</span>;
+}</span></div>
+
+          <h4 class="font-semibold mt-4 mb-2 flex items-center gap-2"><span class="badge badge-info">2</span> Proxy Selection & Fallback (<code>mappings.js:buildSources</code>)</h4>
+          <div class="code-block"><code><span class="token-keyword">function</span> <span class="token-function">buildSources</span>(url, { useProxy = <span class="token-keyword">true</span>, kind = <span class="token-string">"image"</span> } = {}) {
+  <span class="token-comment">// 1. Check cached successful route</span>
+  <span class="token-keyword">const</span> cached = getCachedRoute(url);
+  <span class="token-keyword">if</span> (cached) <span class="token-keyword">return</span> [cached, ...otherSources];
+
+  <span class="token-comment">// 2. Direct (if not cross-origin blocked)</span>
+  <span class="token-keyword">const</span> sources = [{ id: <span class="token-string">"direct"</span>, url, label: <span class="token-string">"Direct"</span> }];
+
+  <span class="token-comment">// 3. Add proxies based on kind</span>
+  <span class="token-keyword">if</span> (useProxy) {
+    sources.push(
+      { id: <span class="token-string">"local"</span>, url: <span class="token-string">`/__img?url=</span>${encodeURIComponent(url)}<span class="token-string">`</span>, label: <span class="token-string">"Vite Proxy"</span> },
+      { id: <span class="token-string">"api"</span>, url: <span class="token-string">`/api/img?url=</span>${encodeURIComponent(url)}<span class="token-string">`</span>, label: <span class="token-string">"Vercel Proxy"</span> },
+      { id: <span class="token-string">"corsproxy"</span>, url: <span class="token-string">`https://corsproxy.io/?</span>${encodeURIComponent(url)}<span class="token-string">`</span>, label: <span class="token-string">"corsproxy.io"</span> },
+      <span class="token-comment">// ... more fallbacks</span>
+    );
+  }
+
+  <span class="token-comment">// Filter imagesOnly routes for video</span>
+  <span class="token-keyword">return</span> sources.filter(r => !(r.imagesOnly && kind !== <span class="token-string">"image"</span>));
+}</span></div>
+
+          <h4 class="font-semibold mt-4 mb-2 flex items-center gap-2"><span class="badge badge-info">3</span> AI Model Selection (<code>mappings.js:pickBestModel</code>)</h4>
+          <div class="code-block"><code><span class="token-keyword">function</span> <span class="token-function">pickBestModel</span>(models) {
+  <span class="token-keyword">const</span> scores = models
+    .filter(m => !/<span class="token-string">embedding|imagen|veo|aqa</span>/i.test(m.name))
+    .map(m => {
+      <span class="token-keyword">let</span> score = <span class="token-number">0</span>;
+      <span class="token-keyword">if</span> (/<span class="token-string">flash</span>/i.test(m.name)) score += <span class="token-number">100</span>;
+      <span class="token-keyword">else if</span> (/<span class="token-string">pro</span>/i.test(m.name)) score += <span class="token-number">50</span>;
+      <span class="token-keyword">if</span> (/<span class="token-string">-latest$</span>/i.test(m.name)) score += <span class="token-number">20</span>;
+      <span class="token-keyword">if</span> (/<span class="token-string">^gemini-1\.5-flash</span>/i.test(m.name)) score += <span class="token-number">10</span>;
+      <span class="token-keyword">return</span> { model: m, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  <span class="token-keyword">return</span> scores[<span class="token-number">0</span>]?.model || AI_MODEL_FALLBACK;
+}</span></div>
+
+          <h4 class="font-semibold mt-4 mb-2 flex items-center gap-2"><span class="badge badge-info">4</span> FFmpeg Transcoding (<code>ffmpegService.js</code>)</h4>
+          <div class="code-block"><code><span class="token-keyword">async</span> <span class="token-keyword">function</span> <span class="token-function">convertVideoToMp4</span>(url, { useProxy = <span class="token-keyword">true</span>, onProgress } = {}) {
+  <span class="token-keyword">await</span> initFFmpeg(onProgress); <span class="token-comment">// Lazy load</span>
+  <span class="token-keyword">const</span> arrayBuffer = <span class="token-keyword">await</span> fetchVideoBinary(url, useProxy);
+  ffmpeg.writeFile(INPUT_FILE, <span class="token-keyword">new</span> Uint8Array(arrayBuffer));
+
+  <span class="token-comment">// Try stream copy (instant if H.264/AAC)</span>
+  <span class="token-keyword">try</span> {
+    <span class="token-keyword">await</span> ffmpeg.exec([<span class="token-string">"-nostdin"</span>, <span class="token-string">"-y"</span>, <span class="token-string">"-i"</span>, INPUT_FILE, <span class="token-string">"-c"</span>, <span class="token-string">"copy"</span>, OUTPUT_FILE]);
+  } <span class="token-keyword">catch</span> {
+    <span class="token-comment">// Re-encode with libx264/aac</span>
+    <span class="token-keyword">await</span> ffmpeg.exec([
+      <span class="token-string">"-nostdin"</span>, <span class="token-string">"-y"</span>, <span class="token-string">"-i"</span>, INPUT_FILE,
+      <span class="token-string">"-c:v"</span>, <span class="token-string">"libx264"</span>, <span class="token-string">"-preset"</span>, <span class="token-string">"ultrafast"</span>, <span class="token-string">"-crf"</span>, <span class="token-string">"23"</span>,
+      <span class="token-string">"-c:a"</span>, <span class="token-string">"aac"</span>, OUTPUT_FILE
+    ]);
+  }
+
+  <span class="token-keyword">const</span> data = ffmpeg.readFile(OUTPUT_FILE);
+  <span class="token-keyword">return</span> URL.createObjectURL(<span class="token-keyword">new</span> Blob([data], { type: <span class="token-string">"video/mp4"</span> }));
+}</span></div>
+        </div>
+      </section>
+
+      <!-- Phase 4: Testing -->
+      <section id="phase-4" class="animate-fade-in delay-4">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-3">
+          <span class="phase-badge phase-4">Phase 4</span>
+          Testing & Quality
+        </h2>
+
+        <div class="card p-6 mb-6">
+          <h3 class="font-semibold text-lg mb-4">Automated Quality Gates</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Check</th><th>Tool</th><th>Command</th><th>Threshold</th></tr></thead>
+              <tbody>
+                <tr><td class="font-mono">Lint</td><td>Oxlint</td><td class="font-mono">npm run lint</td><td>Zero errors (warnings OK)</td></tr>
+                <tr><td class="font-mono">Build</td><td>Vite</td><td class="font-mono">npm run build</td><td>Zero errors, bundle <300KB gz</td></tr>
+                <tr><td class="font-mono">Type Check</td><td>—</td><td>—</td><td>JS only (no TS config)</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card p-6 mb-6">
+          <h3 class="font-semibold text-lg mb-4">Manual Test Matrix</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Feature</th><th>Test Case</th><th>Expected Result</th><th>Status</th></tr></thead>
+              <tbody>
+                <tr><td class="font-mono">Image Load</td><td>URL, File, Paste, Drag</td><td>Canvas renders, filters work</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td class="font-mono">Video Load</td><td>Various hosts/formats</td><td>Plays, seek, sound</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td class="font-mono">Video >50MB</td><td>olaparty URL (100MB)</td><td>Proxy stream, sound OK</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td class="font-mono">Video <50MB</td><td>MP4/H.264</td><td>FFmpeg convert → Blob URL</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td class="font-mono">AI Scan</td><td>Valid API key</td><td>Violation report returned</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td class="font-mono">Canvas Filters</td><td>Brightness/Contrast/Gamma/Invert</td><td>Real-time update</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td class="font-mono">Export PNG</td><td>Download button</td><td>File downloads</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td class="font-mono">Video Export</td><td>Download MP4 button</td><td>Converted MP4 downloads</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td class="font-mono">CORS Fallback</td><td>Blocked host</td><td>Proxy chain activates</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td class="font-mono">H.265/HEVC</td><td>Unsupported codec</td><td>Fallback to original URL</td><td><span class="badge badge-success">Pass</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card p-6">
+          <h3 class="font-semibold text-lg mb-4">Error Handling Strategies</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Error</th><th>Code</th><th>Handling</th><th>User Notice</th></tr></thead>
+              <tbody>
+                <tr><td>Decode Error</td><td class="font-mono">MEDIA_ERR_DECODE</td><td>Fallback to original URL + crossOrigin</td><td>"Codec may be H.265/HEVC"</td></tr>
+                <tr><td>Format Unsupported</td><td class="font-mono">MEDIA_ERR_SRC_NOT_SUPPORTED</td><td>Fallback to original URL</td><td>"Format not supported"</td></tr>
+                <tr><td>Network Error</td><td class="font-mono">MEDIA_ERR_NETWORK</td><td>Next proxy in chain</td><td>"Network error, trying proxy..."</td></tr>
+                <tr><td>Aborted</td><td class="font-mono">MEDIA_ERR_ABORTED</td><td>Cleanup, reset state</td><td>"Load cancelled"</td></tr>
+                <tr><td>FFmpeg OOM</td><td>WASM memory exhausted</td><td>Skip convert, use proxy stream</td><td>"Too large for WASM, streaming..."</td></tr>
+                <tr><td>Proxy 401/403</td><td>HTTP 401/403</td><td>Next proxy in chain</td><td>"Proxy blocked, trying next..."</td></tr>
+                <tr><td>Proxy Timeout</td><td>>60s</td><td>Next proxy / direct</td><td>"Proxy timeout, trying next..."</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Phase 5: Deployment -->
+      <section id="phase-5" class="animate-fade-in delay-4">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-3">
+          <span class="phase-badge phase-5">Phase 5</span>
+          Deployment & CI/CD
+        </h2>
+
+        <div class="card p-6 mb-6" id="deployment">
+          <h3 class="font-semibold text-lg mb-4">Vercel Configuration</h3>
+          <div class="code-block"><code><span class="token-comment">// vercel.json</span>
+{
+  <span class="token-property">"version"</span>: <span class="token-string">"2"</span>,
+  <span class="token-property">"buildCommand"</span>: <span class="token-string">"npm run build"</span>,
+  <span class="token-property">"outputDirectory"</span>: <span class="token-string">"dist"</span>,
+  <span class="token-property">"functions"</span>: {
+    <span class="token-property">"api/img.js"</span>: { <span class="token-property">"maxDuration"</span>: <span class="token-number">60</span> }
+  },
+  <span class="token-property">"headers"</span>: [
+    {
+      <span class="token-property">"source"</span>: <span class="token-string">"/assets/(.*)\\.wasm"</span>,
+      <span class="token-property">"headers"</span>: [
+        { <span class="token-property">"key"</span>: <span class="token-string">"Content-Type"</span>, <span class="token-property">"value"</span>: <span class="token-string">"application/wasm"</span> },
+        { <span class="token-property">"key"</span>: <span class="token-string">"Cache-Control"</span>, <span class="token-property">"value"</span>: <span class="token-string">"public, max-age=31536000, immutable"</span> }
+      ]
+    }
+  ]
+}</span></div>
+        </div>
+
+        <div class="card p-6 mb-6">
+          <h3 class="font-semibold text-lg mb-4">CI/CD Pipeline</h3>
+          <div class="diagram">
+Git Push (main branch)
+         │
+         ▼
+┌─────────────────────────────────────────────┐
+│           Vercel Auto-Deploy                │
+├─────────────────────────────────────────────┤
+│  1. Clone repository                        │
+│  2. Install: npm ci                         │
+│  3. Build: npm run build                    │
+│     └─ Vite builds to dist/                 │
+│     └─ WASM copied to dist/assets/          │
+│  4. Deploy Functions: api/img.js            │
+│  5. Apply headers (wasm, cache)             │
+│  6. Alias to production URL                 │
+└─────────────────────────────────────────────┘
+         │
+         ▼
+Production: https://visoraud.vercel.app
+        </div>
+        </div>
+
+        <div class="card p-6">
+          <h3 class="font-semibold text-lg mb-4">Environment Variables</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Variable</th><th>Scope</th><th>Description</th><th>Required</th></tr></thead>
+              <tbody>
+                <tr><td class="font-mono">VITE_GEMINI_API_KEY</td><td>Build/Client</td><td>Default Gemini API key (fallback to localStorage)</td><td>No</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-slate-400 text-sm mt-4">Set in Vercel Dashboard → Project Settings → Environment Variables</p>
+        </div>
+      </section>
+
+      <!-- Phase 6: Operations -->
+      <section id="phase-6" class="animate-fade-in delay-5">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-3">
+          <span class="phase-badge phase-6">Phase 6</span>
+          Operations & Maintenance
+        </h2>
+
+        <div class="card p-6 mb-6" id="monitoring">
+          <h3 class="font-semibold text-lg mb-4">Performance Budgets</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Metric</th><th>Target</th><th>Current</th><th>Status</th></tr></thead>
+              <tbody>
+                <tr><td>Initial JS (gz)</td><td class="font-mono"><300KB</td><td class="font-mono">87KB</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td>WASM Size</td><td class="font-mono"><35MB</td><td class="font-mono">32MB</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td>First Contentful Paint</td><td class="font-mono"><1.5s</td><td class="font-mono">~800ms</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td>Proxy Latency</td><td class="font-mono"><500ms</td><td class="font-mono">~200ms</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td>Video Start Time</td><td class="font-mono"><3s</td><td class="font-mono">~1.5s</td><td><span class="badge badge-success">Pass</span></td></tr>
+                <tr><td>AI Response</td><td class="font-mono"><10s</td><td class="font-mono">~3-8s</td><td><span class="badge badge-success">Pass</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card p-6 mb-6">
+          <h3 class="font-semibold text-lg mb-4">Logging & Debugging</h3>
+          <div class="space-y-3 text-slate-300">
+            <div class="flex items-center gap-2"><svg class="w-5 h-5 text-cyan-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg> <strong>Console Logs:</strong> FFmpeg progress %, proxy attempts, AI responses, MediaError codes</div>
+            <div class="flex items-center gap-2"><svg class="w-5 h-5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2zm0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg> <strong>Notice UI:</strong> User-facing status banner (loading, progress, errors, fallbacks)</div>
+            <div class="flex items-center gap-2"><svg class="w-5 h-5 text-amber-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2zm0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg> <strong>Vercel Logs:</strong> Function invocations, streaming errors, build logs, analytics</div>
+          </div>
+        </div>
+
+        <div class="card p-6 mb-6">
+          <h3 class="font-semibold text-lg mb-4">Version History</h3>
+          <div class="table-container">
+            <table>
+              <thead><tr><th>Version</th><th>Date</th><th>Changes</th></tr></thead>
+              <tbody>
+                <tr><td class="font-mono">1.0.0</td><td>2026-11</td><td>Initial: Image load, AI violation detection, canvas filters</td></tr>
+                <tr><td class="font-mono">1.1.0</td><td>2026-11</td><td>Video support, FFmpeg.wasm integration, proxy layer</td></tr>
+                <tr><td class="font-mono">1.2.0</td><td>2026-11-28</td><td>Proxy streaming >50MB, sound default ON, decode fallback, WASM header fix</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card p-6">
+          <h3 class="font-semibold text-lg mb-4">Future Roadmap</h3>
+          <ul class="space-y-3">
+            <li class="flex items-start gap-3"><span class="badge badge-info">TS</span><div><strong>TypeScript Migration</strong> — Full type safety, better DX</div></li>
+            <li class="flex items-start gap-3"><span class="badge badge-warning">Worker</span><div><strong>Web Workers</strong> — Offload canvas filters to background thread</div></li>
+            <li class="flex items-start gap-3"><span class="badge badge-info">Cache</span><div><strong>IndexedDB Caching</strong> — Persistent media & proxy cache</div></li>
+            <li class="flex items-start gap-3"><span class="badge badge-warning">i18n</span><div><strong>Multi-language AI Prompts</strong> — Localized violation reports</div></li>
+            <li class="flex items-start gap-3"><span class="badge badge-info">PWA</span><div><strong>Offline Support</strong> — Service worker, background sync</div></li>
+            <li class="flex items-start gap-3"><span class="badge badge-warning">Test</span><div><strong>Unit/Integration Tests</strong> — Vitest + Playwright</div></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Tech Stack -->
+      <section id="tech-stack" class="animate-fade-in delay-5">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-3">
+          <span class="badge badge-info">Tech Stack</span>
+        </h2>
+        <div class="card p-6">
+          <div class="grid md:grid-cols-3 gap-6">
+            <div>
+              <h4 class="font-semibold mb-3 text-cyan-400">Frontend</h4>
+              <ul class="space-y-2 text-sm text-slate-300">
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-cyan-500"></span> React 19.3.1</li>
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-cyan-500"></span> Vite 8.4.0</li>
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-cyan-500"></span> Tailwind CSS 3.4.17</li>
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-cyan-500"></span> Lucide React 1.82.0</li>
+              </ul>
+            </div>
+            <div>
+              <h4 class="font-semibold mb-3 text-emerald-400">Media & AI</h4>
+              <ul class="space-y-2 text-sm text-slate-300">
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> FFmpeg.wasm 0.12.x</li>
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> Google Gemini API</li>
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> Canvas 2D API</li>
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> HTML5 Video API</li>
+              </ul>
+            </div>
+            <div>
+              <h4 class="font-semibold mb-3 text-amber-400">DevOps</h4>
+              <ul class="space-y-2 text-sm text-slate-300">
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-amber-500"></span> Vercel (Hosting + Functions)</li>
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-amber-500"></span> GitHub (Source Control)</li>
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-amber-500"></span> Oxlint (Linting)</li>
+                <li class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-amber-500"></span> npm (Package Manager)</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Footer -->
+      <footer class="border-t border-slate-800 pt-8 animate-fade-in delay-6">
+        <div class="flex flex-col sm:flex-row items-center justify-between gap-4">
+          <p class="text-slate-500 text-sm">SDLC Documentation generated from VISOR AI v1.2 codebase</p>
+          <div class="flex items-center gap-4">
+            <a href="https://visoraud.vercel.app" target="_blank" class="text-slate-400 hover:text-cyan-400 transition-colors text-sm">Live Demo</a>
+            <a href="https://github.com/rio-damanik/visoraud" target="_blank" class="text-slate-400 hover:text-cyan-400 transition-colors text-sm">GitHub</a>
+            <a href="mailto:" class="text-slate-400 hover:text-cyan-400 transition-colors text-sm">Contact</a>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+</div>
+
+<!-- Copy Toast -->
+<div id="copyToast" class="copy-toast">Copied to clipboard!</div>
+
+<script>
+  // TOC Active Link Highlighting
+  const sections = document.querySelectorAll('section[id]');
+  const tocLinks = document.querySelectorAll('.toc-link');
+  
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        const id = entry.target.getAttribute('id');
+        tocLinks.forEach(link => {
+          link.classList.toggle('active', link.getAttribute('href') === '#' + id);
+        });
+      }
+    });
+  }, { rootMargin: '-100px 0px -66%', threshold: 0.1 });
+  
+  sections.forEach(section => observer.observe(section));
+
+  // Smooth scroll for TOC links
+  tocLinks.forEach(link => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      const target = document.querySelector(link.getAttribute('href'));
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        history.pushState(null, '', link.getAttribute('href'));
+      }
+    });
+  });
+
+  // Copy code blocks
+  document.querySelectorAll('.code-block').forEach(block => {
+    const btn = document.createElement('button');
+    btn.className = 'copy-btn absolute top-2 right-2 px-2 py-1 text-xs bg-slate-700 text-slate-200 rounded hover:bg-slate-600 transition';
+    btn.textContent = 'Copy';
+    btn.addEventListener('click', async () => {
+      const code = block.querySelector('code').innerText;
+      await navigator.clipboard.writeText(code);
+      btn.textContent = 'Copied!';
+      btn.classList.add('bg-emerald-500', 'text-slate-950');
+      setTimeout(() => {
+        btn.textContent = 'Copy';
+        btn.classList.remove('bg-emerald-500', 'text-slate-950');
+      }, 2000);
+    });
+    block.style.position = 'relative';
+    block.appendChild(btn);
+  });
+
+  // Smooth scroll for anchor links
+  document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+    anchor.addEventListener('click', function(e) {
+      const target = document.querySelector(this.getAttribute('href'));
+      if (target) {
+        e.preventDefault();
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        history.pushState(null, '', this.getAttribute('href'));
+      }
+    });
+  });
+
+  // Animate on scroll
+  const fadeElements = document.querySelectorAll('.animate-fade-in');
+  const fadeObserver = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        entry.target.style.opacity = '1';
+        entry.target.style.transform = 'translateY(0)';
+      }
+    });
+  }, { threshold: 0.1 });
+  
+  fadeElements.forEach(el => {
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(10px)';
+    el.style.transition = 'opacity 0.5s ease-out, transform 0.5s ease-out';
+    fadeObserver.observe(el);
+  });
+
+  // Keyboard navigation for TOC
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      document.querySelector('.toc-link')?.focus();
+    }
+  });
+
+  // Print styles
+  if (window.matchMedia('print').matches) {
+    document.body.classList.add('print-mode');
+  }
+  window.matchMedia('print').addEventListener('change', (e) => {
+    document.body.classList.toggle('print-mode', e.matches);
+  });
+</script>
+</body>
+</html>

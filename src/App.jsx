@@ -9,7 +9,8 @@ import {
   AI_MODEL_FALLBACK,
   GEMINI_MODELS_URL,
 } from "./mappings";
-import { convertVideoToMp4, createBlobFromProxy, cleanup as ffmpegCleanup, getLastError as getFfmpegError } from "./ffmpegService";
+import { convertVideoToMp4, cleanup as ffmpegCleanup, getLastError as getFfmpegError } from "./ffmpegService";
+import { decideModeration } from "./moderationEngine";
 import {
   Eye,
   EyeOff,
@@ -42,6 +43,10 @@ import {
   Play,
   Pause,
   Volume2,
+  CircleCheck,
+  AlertCircle,
+  Shield,
+  ChevronDown,
 } from "lucide-react";
 
 /* ================================================================== */
@@ -181,12 +186,39 @@ function extractGeminiText(data) {
   return texts.join("\n\n") || data.output_text || data.text || "";
 }
 
-/** Hasil dianggap pelanggaran bila status bukan AMAN / ada kata terindikasi. */
 function isViolationText(text) {
   const t = (text || "").toUpperCase();
   if (/TERINDIKASI\s+PELANGGARAN/.test(t)) return true;
   if (/STATUS\s*:?[\s*]*AMAN/.test(t) || /^\W*AMAN\b/.test(t.trim())) return false;
   return /PELANGGARAN/.test(t) && !/TIDAK\s+ADA\s+PELANGGARAN/.test(t);
+}
+
+/** Ekstrak objek yang terdeteksi dari teks respons AI. */
+function extractDetectedObjects(text) {
+  if (!text) return [];
+  const objects = [];
+  const objectKeywords = [
+    "pistol", "senjata", "senapan", "rifle", "pisau", "pedang", "golok", "parang", "keris",
+    "senjata api", "pistol air", "nerf", "airsoft", "paintball", "water gun", "watergun",
+    "senjata mainan", "pedang mainan", "pisau mainan", "replika", "properti", "cosplay",
+    "rokok", "vape", "alkohol", "minuman beralkohol", "narkoba", "ganja", "narkotika",
+    "telanjang", "bugil", "pakaian dalam", "lingerie", "bikini", "kostum",
+    "darah", "luka", "kecelakaan", "kekerasan", "pemukulan", "penganiayaan",
+    "narkoba", "ganja", "bong", "drug", "drugs", "drug paraphernalia",
+    "judi", "taruhan", "slot", "kasino", "casino", "poker", "taruhan uang",
+    "penipuan", "scam", "phishing", "investasi bodong", "hadiah palsu",
+    "data pribadi", "ktp", "sim", "npwp", "rekening", "nomor hp", "qr code",
+    "senjata tajam", "bahan peledak", "bom", "granat", "ranjau",
+    "demo", "unjuk rasa", "aksi", "protes", "kerusuhan",
+    "merokok", "alkohol", "rokok", "vape", "minuman beralkohol",
+    "senjata api", "pistol", "senapan", "amunisi", "peluru", "bahan peledak",
+  ];
+  for (const kw of objectKeywords) {
+    if (text.toLowerCase().includes(kw.toLowerCase())) {
+      objects.push(kw);
+    }
+  }
+  return [...new Set(objects)];
 }
 
 /* ================================================================== */
@@ -322,6 +354,9 @@ export default function App() {
   const [aiResult, setAiResult] = useState(null); // { text, violation, model, at }
   const [aiError, setAiError] = useState("");
   const abortRef = useRef(null);
+
+  /* --- Moderation state --- */
+  const [moderationResult, setModerationResult] = useState(null);
 
   const [brightness, setBrightness] = useState(DEFAULTS.brightness);
   const [contrast, setContrast] = useState(DEFAULTS.contrast);
@@ -1176,7 +1211,27 @@ export default function App() {
 
         if (model !== aiModel) setAiModel(model); // ingat model yang berhasil
         ok = true;
-        setAiResult({ text, violation: isViolationText(text), model, at: new Date(), size: `${width}×${height}` });
+        const aiResultData = { text, violation: isViolationText(text), model, at: new Date(), size: `${width}×${height}` };
+        setAiResult(aiResultData);
+
+        // Run moderation decision engine
+        try {
+          const detectedObjects = extractDetectedObjects(text);
+          const moderationDecision = decideModeration({
+            aiText: text,
+            aiViolation: isViolationText(text),
+            aiModel: model,
+            detectedObjects,
+            ocrText: "",
+            aiReasoning: text,
+          });
+          setModerationResult(moderationDecision);
+          setModerationHistory(prev => [...prev.slice(-9), moderationDecision]);
+        } catch (modErr) {
+          console.warn("Moderation engine error:", modErr);
+        }
+
+        setAiResult(aiResultData);
         break;
       }
 
@@ -1786,23 +1841,109 @@ export default function App() {
                 </div>
               )}
 
-              {/* Hasil */}
+{/* Hasil */}
               {aiResult && !scanning && (
-                <div className={`mt-2.5 rounded-xl border px-3 py-2.5 ${aiResult.violation ? "border-red-500/40 bg-red-500/10" : "border-emerald-500/40 bg-emerald-500/10"}`}>
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <p className={`flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide ${aiResult.violation ? "text-red-300" : "text-emerald-300"}`}>
-                      {aiResult.violation ? <ShieldAlert className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
-                      {aiResult.violation ? "Terindikasi Pelanggaran" : "Aman"}
-                    </p>
-                    <span className="font-mono text-[10px] text-slate-500">{aiResult.size}</span>
-                  </div>
+                <div className="mt-2.5 space-y-3">
+                  {/* Moderation Decision Card */}
+                  {moderationResult && (
+                    <div className={`rounded-xl border px-3 py-2.5 ${
+                      moderationResult.warna === "red" ? "border-red-500/40 bg-red-500/10" :
+                      moderationResult.warna === "yellow" ? "border-amber-500/40 bg-amber-500/10" :
+                      "border-emerald-500/40 bg-emerald-500/10"
+                    }`}>
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <p className={`flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide ${
+                          moderationResult.warna === "red" ? "text-red-300" :
+                          moderationResult.warna === "yellow" ? "text-amber-300" :
+                          "text-emerald-300"
+                        }`}>
+                          {moderationResult.warna === "red" && <AlertCircle className="h-4 w-4" />}
+                          {moderationResult.warna === "yellow" && <AlertTriangle className="h-4 w-4" />}
+                          {moderationResult.warna === "green" && <CircleCheck className="h-4 w-4" />}
+                          {moderationResult.status}
+                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10px] text-slate-500">{aiResult.size}</span>
+                          <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wider ${
+                            moderationResult.warna === "red" ? "bg-red-500/20 text-red-300" :
+                            moderationResult.warna === "yellow" ? "bg-amber-500/20 text-amber-300" :
+                            "bg-emerald-500/20 text-emerald-300"
+                          }`}>
+                            {moderationResult.confidence}%
+                          </span>
+                        </div>
+                      </div>
 
-                  <div className="max-h-56 overflow-y-auto pr-1">
-                    <p className={`whitespace-pre-wrap break-words text-xs leading-relaxed ${aiResult.violation ? "text-red-100" : "text-emerald-100"}`}>{aiResult.text}</p>
-                  </div>
+                      {moderationResult.kategori && (
+                        <div className="mb-1.5 flex flex-wrap gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium bg-slate-800/50 text-slate-300">
+                            <Shield className="h-2.5 w-2.5" />
+                            {moderationResult.kategori}
+                          </span>
+                          {moderationResult.label && (
+                            <span className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium ${
+                              moderationResult.warna === "red" ? "bg-red-500/20 text-red-300" :
+                              moderationResult.warna === "yellow" ? "bg-amber-500/20 text-amber-300" :
+                              "bg-emerald-500/20 text-emerald-300"
+                            }`}>
+                              {moderationResult.label}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="mb-1.5 text-xs leading-relaxed">
+                        <p className="font-medium text-slate-300 mb-0.5">Alasan:</p>
+                        <p className={`whitespace-pre-wrap break-words text-slate-200 ${moderationResult.warna === "red" ? "text-red-100" : moderationResult.warna === "yellow" ? "text-amber-100" : "text-emerald-100"}`}>
+                          {moderationResult.alasan}
+                        </p>
+                      </div>
+
+                      {moderationResult.bukti && moderationResult.bukti.length > 0 && (
+                        <details className="group">
+                          <summary className="cursor-pointer flex items-center gap-1 text-xs text-slate-400 hover:text-slate-300">
+                            <AlertTriangle className="h-3 w-3" />
+                            Bukti & Detail ({moderationResult.bukti.length})
+                            <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
+                          </summary>
+                          <ul className="mt-1.5 ml-4 list-disc space-y-1 text-[10px] text-slate-300">
+                            {moderationResult.bukti.map((b, i) => (
+                              <li key={i} className="text-slate-200">{b}</li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+
+                      {moderationResult.perlu_review && (
+                        <p className="mt-1.5 flex items-center gap-1 text-[10px] text-amber-300">
+                          <AlertTriangle className="h-3 w-3" />
+                          Perlu tinjauan manual — keputusan belum final.
+                        </p>
+                      )}
+
+                      {moderationResult.prioritas === "tinggi" && (
+                        <p className="mt-1.5 flex items-center gap-1 text-[10px] text-red-300">
+                          <AlertTriangle className="h-3 w-3" />
+                          <strong>Prioritas Tinggi:</strong> Eskalasi otomatis direkomendasikan.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Raw AI Response (collapsible) */}
+                  <details className="group">
+                    <summary className="cursor-pointer flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-300">
+                      <Info className="h-3 w-3" />
+                      Respons AI Mentah ({aiResult.text.length} karakter)
+                      <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
+                    </summary>
+                    <div className="mt-1.5 max-h-56 overflow-y-auto pr-1 rounded border border-slate-800 bg-slate-950 p-2">
+                      <p className={`whitespace-pre-wrap break-words text-xs leading-relaxed ${aiResult.violation ? "text-red-100" : "text-emerald-100"}`}>{aiResult.text}</p>
+                    </div>
+                  </details>
 
                   <div className="mt-2 flex items-center justify-between border-t border-white/5 pt-1.5">
-                    <span className="text-[10px] text-slate-500">Gemini · {aiResult.at.toLocaleTimeString("id-ID")}</span>
+                    <span className="text-[10px] text-slate-500">Gemini · {aiResult.model} · {aiResult.at.toLocaleTimeString("id-ID")}</span>
                     <button type="button" onClick={scanViolations} className="text-[10px] font-medium text-slate-400 transition hover:text-cyan-300">
                       Scan ulang
                     </button>
