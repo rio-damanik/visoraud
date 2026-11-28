@@ -296,7 +296,7 @@ export default function App() {
 
   /* ---------------- state AI (Gemini) ---------------- */
 
-  const [apiKey, setApiKey] = useState(() => readStorage(GEMINI_KEY_STORAGE) || ""); // otomatis dari localStorage
+  const [apiKey, setApiKey] = useState(() => readStorage(GEMINI_KEY_STORAGE) || import.meta.env.VITE_GEMINI_API_KEY || ""); // otomatis dari localStorage atau Vercel env
   const [showKey, setShowKey] = useState(false);
   const [keyLocked, setKeyLocked] = useState(true); // kunci terkunci otomatis saat ada kunci
   const [aiModel, setAiModel] = useState(() => readStorage(GEMINI_MODEL_STORAGE) || AI_MODEL_PRIORITY[0]);
