@@ -61,6 +61,16 @@ export function kindFromUrl(url) {
     path = raw.split("?")[0].split("#")[0];
   }
 
+  // Beberapa host menyisipkan ekstensi di tengah nama file (contoh:
+  // .../file.mp4_272011_w360br1000000crf24h264B), jadi cek semua ekstensi
+  // video dalam segmen terakhir path, bukan hanya ekstensi terahir.
+  const lastSegment = (path.split("/").pop() || "").toLowerCase();
+  for (const [ext, kind] of Object.entries(EXT_KIND)) {
+    if (kind === "video" && lastSegment.includes(`.${ext}`)) {
+      return "video";
+    }
+  }
+
   const ext = (path.split(".").pop() || "").toLowerCase();
   return EXT_KIND[ext] || "image";
 }

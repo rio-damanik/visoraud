@@ -9,6 +9,7 @@ import {
   AI_MODEL_FALLBACK,
   GEMINI_MODELS_URL,
 } from "./mappings";
+import { convertVideoToMp4, createBlobFromProxy, cleanup as ffmpegCleanup, getLastError as getFfmpegError } from "./ffmpegService";
 import {
   Eye,
   EyeOff,
@@ -284,6 +285,11 @@ export default function App() {
   const videoLoopRef = useRef(0);
   const videoUrlRef = useRef(null);
 
+  const [ffmpegLoading, setFfmpegLoading] = useState(false);
+  const [ffmpegProgress, setFfmpegProgress] = useState(0);
+  const [convertedVideoUrl, setConvertedVideoUrl] = useState(null);
+  const [autoDownloadVideo, setAutoDownloadVideo] = useState(false);
+
   const baseDataRef = useRef(null); // ImageData asli (belum diolah)
   const processRef = useRef(null); //.processPixels terbaru (untuk loop video)
   const rafRef = useRef(0);
@@ -292,7 +298,7 @@ export default function App() {
   const [imageReady, setImageReady] = useState(false);
   const [imageInfo, setImageInfo] = useState(null); // { name, width, height, src, kind }
   const [mediaKind, setMediaKind] = useState("image");
-  const [videoMeta, setVideoMeta] = useState({ duration: 0, currentTime: 0, playing: false, muted: true, width: 0, height: 0 });
+  const [videoMeta, setVideoMeta] = useState({ duration: 0, currentTime: 0, playing: false, muted: false, width: 0, height: 0 });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -337,8 +343,10 @@ export default function App() {
       cancelAnimationFrame(rafRef.current);
       cancelAnimationFrame(videoLoopRef.current);
       if (videoUrlRef.current) URL.revokeObjectURL(videoUrlRef.current);
+      if (convertedVideoUrl) URL.revokeObjectURL(convertedVideoUrl);
+      ffmpegCleanup();
     },
-    [],
+    [convertedVideoUrl],
   );
 
   /* ---------------- pemrosesan piksel ---------------- */
@@ -505,9 +513,8 @@ export default function App() {
 
           img.src = src;
         } else {
-          video.crossOrigin = "anonymous";
           video.playsInline = true;
-          video.muted = true;
+          video.muted = false;
           video.preload = "auto";
           video.style.display = "none";
 
@@ -588,7 +595,7 @@ export default function App() {
               duration: duration || 0,
               currentTime: 0,
               playing: false,
-              muted: true,
+              muted: false,
               width: drawW,
               height: drawH,
             });
@@ -602,14 +609,90 @@ export default function App() {
 
           video.onerror = () => {
             if (settled) return;
+            const err = video.error;
+            let msg = "Gagal memuat video dari sumber ini.";
+            if (err) {
+              switch (err.code) {
+                case MediaError.MEDIA_ERR_ABORTED:
+                  msg = "Pengambilan video dibatalkan.";
+                  break;
+                case MediaError.MEDIA_ERR_NETWORK:
+                  msg = "Error jaringan saat memuat video.";
+                  break;
+                case MediaError.MEDIA_ERR_DECODE:
+                  msg = "Error decoding video (codec tidak didukung, kemungkinan H.265/HEVC). Coba video format MP4 (H.264) atau gunakan konverter.";
+                  break;
+                case MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED:
+                  msg = "Format video tidak didukung browser.";
+                  break;
+                default:
+                  msg = `Video error (code: ${err.code}).`;
+              }
+            }
             cleanup();
             settled = true;
-            reject(new Error("Gagal memuat video dari sumber ini."));
+            reject(new Error(msg));
           };
 
           video.onloadedmetadata = onLoadedMetadata;
+
+          // Langsung pasang src dulu agar video dapat dimuat meski FFmpeg gagal.
           video.src = src;
           video.load();
+
+          // Konversi video ke MP4 standar via FFmpeg.wasm (background),
+          // agar frame bisa dirender ke canvas tanpa error tainted canvas.
+          // File > 50 MB: gunakan createBlobFromProxy (download via proxy → Blob URL)
+          // tanpa konversi FFmpeg, tetap aman untuk canvas & playback.
+          setFfmpegLoading(true);
+          setFfmpegProgress(0);
+          (async () => {
+            let shouldConvert = true;
+            let contentLength = null;
+            try {
+              // Cek ukuran via HEAD request sebelum memutuskan konversi.
+              const head = await fetch(src, { method: "HEAD" });
+              contentLength = head.headers.get("content-length");
+              if (contentLength && Number(contentLength) > 50 * 1024 * 1024) {
+                shouldConvert = false;
+                setNotice("Video terlalu besar untuk dikonversi FFmpeg. Mengunduh via proxy...");
+              }
+            } catch {
+              // Jika HEAD gagal, coba konversi tetap.
+            }
+
+            if (!shouldConvert) {
+              // File besar: gunakan proxy URL langsung (streaming, tidak perlu download full ke memory)
+              // src sudah berupa proxy URL jika useProxy=true, atau URL langsung.
+              // Proxy /api/img sudah handle streaming & CORS.
+              video.crossOrigin = "anonymous";
+              video.src = src;
+              video.load();
+              setNotice("Video besar dimuat via proxy (streaming).");
+              setFfmpegLoading(false);
+              setFfmpegProgress(0);
+              return;
+            }
+
+            // File kecil (<50MB): coba konversi FFmpeg
+            try {
+              const blobUrl = await convertVideoToMp4(src, {
+                useProxy,
+                onProgress: setFfmpegProgress,
+              });
+              setConvertedVideoUrl(blobUrl);
+              // Ganti src ke hasil konversi (Blob URL, aman untuk canvas).
+              video.crossOrigin = "anonymous";
+              video.src = blobUrl;
+              video.load();
+            } catch (err) {
+              const ffmpegErr = getFfmpegError();
+              setNotice(`Konversi FFmpeg gagal: ${ffmpegErr || err?.message || err}. Video dimuat langsung (canvas mungkin tidak bisa diedit jika CORS bermasalah).`);
+            } finally {
+              setFfmpegLoading(false);
+              setFfmpegProgress(0);
+            }
+          })();
         }
       }),
     [],
@@ -628,12 +711,35 @@ export default function App() {
           setImageInfo({ name: label, width: hasil.width, height: hasil.height, src: s.url, kind });
           setMediaKind(kind);
           setImageReady(true);
+          if (kind === "video" && autoDownloadVideo && convertedVideoUrl) {
+            const link = document.createElement("a");
+            link.download = `${label.replace(/\.[^.]+$/, "")}-converted.mp4`;
+            link.href = convertedVideoUrl;
+            link.click();
+            flashNotice("Video MP4 diunduh otomatis.");
+          }
           // Ingat rute yang berhasil supaya load berikutnya untuk host yang
           // sama cukup satu request (tidak mencoba semua proxy lagi).
           if (s.id !== "direct" && s.id !== "data") rememberRoute(src, s.id);
           return { via: s.label, url: s.url, kind };
         } catch (err) {
           lastReason = err?.message || String(err);
+        }
+      }
+
+      // Fallback: jika dimuat sebagai "image" tapi gagal semua, dan URL
+      // mengandung petunjuk ekstensi video di nama file, coba ulang sebagai video.
+      if (kind === "image") {
+        const lastSegment = src.split("/").pop() || "";
+        const isLikelyVideo = Object.entries(EXT_KIND).some(
+          ([ext, k]) => k === "video" && lastSegment.toLowerCase().includes(`.${ext}`),
+        );
+        if (isLikelyVideo) {
+          try {
+            return await loadFromSource(src, label, { useProxy, kind: "video" });
+          } catch (err2) {
+            lastReason += ` | sebagai video: ${err2?.message || err2}`;
+          }
         }
       }
 
@@ -1181,6 +1287,22 @@ export default function App() {
               <Download className="h-4 w-4" />
               Ekspor PNG
             </button>
+            {mediaKind === "video" && convertedVideoUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  const link = document.createElement("a");
+                  link.download = `${(imageInfo?.name || "video").replace(/\.[^.]+$/, "")}-converted.mp4`;
+                  link.href = convertedVideoUrl;
+                  link.click();
+                  flashNotice("Video MP4 diunduh.");
+                }}
+                disabled={!imageReady}
+                className="flex items-center gap-2 rounded-lg bg-emerald-500 px-3.5 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40">
+                <Download className="h-4 w-4" />
+                Unduh MP4
+              </button>
+            )}
           </div>
         </header>
 
@@ -1269,7 +1391,26 @@ export default function App() {
                     <span className="mx-1 h-5 w-px bg-slate-800" />
                     <button
                       type="button"
-                      onClick={() => videoRef.current?.play().catch(() => {})}
+                      onClick={() => {
+                        const v = videoRef.current;
+                        if (v) {
+                          v.play().catch((err) => {
+                            const isDecodeErr = v.error?.code === MediaError.MEDIA_ERR_DECODE;
+                            const isSrcErr = v.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
+                            if ((isDecodeErr || isSrcErr) && v.src !== lastLoadedUrlRef.current) {
+                              // Coba fallback ke URL asli dengan crossOrigin
+                              v.crossOrigin = "anonymous";
+                              v.src = lastLoadedUrlRef.current;
+                              v.load();
+                              v.play().catch((e) => {
+                                setNotice(`Play gagal: ${e?.name || e?.message || e}. Codec mungkin tidak didukung (H.265/HEVC).`);
+                              });
+                            } else {
+                              setNotice(`Play gagal: ${err?.name || err?.message || err}. ${isDecodeErr ? 'Codec mungkin H.265/HEVC tidak didukung.' : ''}`);
+                            }
+                          });
+                        }
+                      }}
                       disabled={!imageReady}
                       className="rounded-md border border-slate-700 bg-slate-900 p-1.5 text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-30"
                       aria-label="Putar video">
@@ -1358,12 +1499,22 @@ export default function App() {
               )}
 
               {/* Loading */}
-              {isLoading && (
+              {isLoading || ffmpegLoading ? (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/60 backdrop-blur-sm">
                   <Loader2 className="h-7 w-7 animate-spin text-cyan-400" />
-                  <p className="text-sm text-slate-300">Memuat gambar…</p>
+                  <p className="text-sm text-slate-300">
+                    {ffmpegLoading ? `Mengonversi video… ${ffmpegProgress}%` : "Memuat media…"}
+                  </p>
+                  {ffmpegLoading && ffmpegProgress > 0 && (
+                    <div className="w-48 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-cyan-500"
+                        style={{ width: `${ffmpegProgress}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
-              )}
+              ) : null}
 
               {/* Badge mode asli */}
               {compare && imageReady && <div className="pointer-events-none absolute left-6 top-6 rounded-md bg-cyan-500 px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-slate-950">Asli</div>}
@@ -1501,6 +1652,16 @@ export default function App() {
                   <RotateCcw className="h-4 w-4" />
                   Reset
                 </button>
+                {mediaKind === "video" && (
+                  <Toggle
+                    checked={autoDownloadVideo}
+                    onChange={setAutoDownloadVideo}
+                    label="Unduh otomatis"
+                    hint="Unduh MP4 hasil konversi otomatis setelah video siap."
+                    disabled={!imageReady}
+                    icon={Download}
+                  />
+                )}
               </div>
             </div>
 
