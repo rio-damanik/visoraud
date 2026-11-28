@@ -1,0 +1,1418 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Eye,
+  EyeOff,
+  Link2,
+  Upload,
+  Clipboard,
+  RotateCcw,
+  Sparkles,
+  Sun,
+  Contrast,
+  SlidersHorizontal,
+  ZoomIn,
+  ZoomOut,
+  ImageOff,
+  Check,
+  X,
+  Info,
+  Loader2,
+  ScanEye,
+  Download,
+  ShieldCheck,
+  ShieldAlert,
+  KeyRound,
+  BrainCircuit,
+  Sparkle,
+  AlertTriangle,
+  Lock,
+  LockOpen,
+  Image,
+  Play,
+  Pause,
+  Volume2,
+} from "lucide-react";
+
+/* ================================================================== */
+/* KONSTANTA                                                          */
+/* ================================================================== */
+
+const CORS_PREFIX = "https://corsproxy.io/?url=";
+const LOCAL_PROXY_PATH = "/__img"; // proxy saat dev/preview (vite.config.js)
+const API_PROXY_PATH = "/api/img"; // proxy serverless saat deploy (Vercel)
+
+const DEFAULTS = {
+  brightness: 100, // 0 - 1000 (%)
+  contrast: 100, // 0 - 1000 (%)
+  gamma: 1, // 0.1 - 4.0
+  invert: false,
+  zoom: 100, // 50 - 400 (%)
+};
+
+const MAX_FILE_SIZE = 25 * 1024 * 1024; // maks. gambar 25 MB
+const MAX_VIDEO_SIZE = 100 * 1024 * 1024; // maks. video 100 MB
+const LOAD_TIMEOUT = 25000; // ms
+const GAMMA_LUT_STEPS = 100; // kuantisasi gamma -> cache LUT
+const VIDEO_MAX_SIDE = 1280; // resolusi maksimum pemrosesan frame video (performance)
+
+/* --- konfigurasi AI (Google Gemini) --- */
+const GEMINI_KEY_STORAGE = "visor-ai.gemini-key";
+const GEMINI_MODEL_STORAGE = "visor-ai.gemini-model";
+const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const AI_MAX_SIDE = 1536; // gambar dikirim ke AI maks. 1536px di sisi terpanjang
+const AI_TIMEOUT = 60000; // ms
+
+/** Kunci default dikosongkan agar tidak disimpan dalam kode (security).
+ * Pengguna memasukkan kunci sendiri di UI dan disimpan di localStorage browser. */
+
+/** Model yang dicoba berurutan saat scan AI. Model lama (gemini-2.5-flash)
+ * sudah tidak tersedia untuk pengguna baru, jadi model baru dicoba dulu. */
+const AI_MODEL_PRIORITY = [
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3.5-flash",
+  "gemini-3.6-flash",
+  "gemini-3.8-flash",
+  "gemini-flash-latest",
+];
+
+function geminiEndpoint(model) {
+  return `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
+}
+
+/** Dari pesan error Gemini, ambil nama model yang direkomendasikan, jika ada. */
+function extractRecommendedModel(msg) {
+  const m = /models\/([\w.-]+)/.exec(String(msg || ""));
+  return m ? m[1] : null;
+}
+
+const AI_PROMPT =
+  "Anda adalah auditor moderasi konten. Periksa gambar ini dengan teliti, terutama di bagian yang gelap atau samar. " +
+  "Deteksi apakah ada objek pelanggaran seperti: rokok/vape, anak kecil/di bawah umur, alkohol, senjata, atau ketelanjangan. " +
+  "Jawab singkat dalam bahasa Indonesia dengan format: Status (AMAN / TERINDIKASI PELANGGARAN), Daftar Temuan, dan Alasan Singkat.";
+
+/* ================================================================== */
+/* HELPER                                                             */
+/* ================================================================== */
+
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+
+/** LUT gamma: output = (input/255)^(1/gamma) * 255 */
+function buildGammaLUT(gamma) {
+  const lut = new Uint8ClampedArray(256);
+  const inv = 1 / clamp(gamma, 0.1, 4);
+  for (let i = 0; i < 256; i += 1) {
+    lut[i] = Math.round(Math.pow(i / 255, inv) * 255);
+  }
+  return lut;
+}
+
+const gammaCache = new Map();
+function getGammaLUT(gamma) {
+  const key = Math.round(clamp(gamma, 0.1, 4) * GAMMA_LUT_STEPS);
+  if (!gammaCache.has(key)) gammaCache.set(key, buildGammaLUT(key / GAMMA_LUT_STEPS));
+  return gammaCache.get(key);
+}
+
+const isHttpUrl = (v) => /^https?:\/\/\S+$/i.test(v.trim());
+const isImageFile = (f) => !!f && (f.type?.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(f.name || ""));
+
+const isDataLike = (v) => /^(data|blob):/i.test(v || "");
+const isVideoFile = (f) => !!f && (f.type?.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(f.name || ""));
+const isMediaFile = (f) => isImageFile(f) || isVideoFile(f);
+const isVideoUrl = (v) => /\.(mp4|webm|mov|m4v|ogv|ogg|mkv)/i.test((v || "").trim()) || /^video\//i.test(v || "");
+
+/** Daftar sumber yang dicoba berurutan untuk memuat satu URL.
+ * data/blob URL dilewati langsung; https URL dicoba langsung dulu,
+ * baru melalui proxy lokal (dev), serverless proxy (Vercel), dan layanan publik.
+ * kind = "image" atau "video" (weserv hanya untuk gambar). */
+function buildSources(raw, { forceProxy, kind = "image" } = {}) {
+  if (isDataLike(raw)) return [{ url: raw, via: "lokal" }];
+  const encoded = encodeURIComponent(raw);
+  const sources = [];
+  if (!forceProxy) sources.push({ url: raw, via: "langsung" });
+  sources.push(
+    { url: `${LOCAL_PROXY_PATH}?url=${encoded}`, via: "proxy lokal (dev server)" },
+    { url: `${API_PROXY_PATH}?url=${encoded}`, via: "proxy serverless" },
+    { url: `${CORS_PREFIX}${encoded}`, via: "corsproxy.io" },
+    { url: `https://api.allorigins.win/raw?url=${encoded}`, via: "allorigins" },
+    { url: `https://api.codetabs.com/v1/proxy?quest=${encoded}`, via: "codetabs" }
+  );
+  if (kind === "image") sources.push({ url: `https://images.weserv.nl/?url=${raw.replace(/^https?:\/\//i, "")}`, via: "images.weserv.nl" });
+  return sources;
+}
+
+const readStorage = (key) => {
+  try {
+    return window.localStorage.getItem(key) || "";
+  } catch {
+    return ""; // localStorage bisa diblokir (mode privat / iframe)
+  }
+};
+
+const writeStorage = (key, value) => {
+  try {
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch {
+    /* abaikan — key tidak tersimpan permanen */
+  }
+};
+
+/** Ambil semua teks dari respons Gemini (format REST generateContent). */
+function extractGeminiText(data) {
+  if (!data) return "";
+  if (typeof data === "string") return data;
+  const texts = [];
+  for (const c of data.candidates || []) {
+    for (const p of c?.content?.parts || []) {
+      if (typeof p?.text === "string" && p.text.trim()) texts.push(p.text.trim());
+    }
+  }
+  return texts.join("\n\n") || data.output_text || data.text || "";
+}
+
+/** Hasil dianggap pelanggaran bila status bukan AMAN / ada kata terindikasi. */
+function isViolationText(text) {
+  const t = (text || "").toUpperCase();
+  if (/TERINDIKASI\s+PELANGGARAN/.test(t)) return true;
+  if (/STATUS\s*:?[\s*]*AMAN/.test(t) || /^\W*AMAN\b/.test(t.trim())) return false;
+  return /PELANGGARAN/.test(t) && !/TIDAK\s+ADA\s+PELANGGARAN/.test(t);
+}
+
+/* ================================================================== */
+/* SUB-KOMPONEN (tetap di file yang sama)                             */
+/* ================================================================== */
+
+function Slider({ icon: Icon, label, value, min, max, step, suffix, tone, onChange, disabled }) {
+  const percent = ((value - min) / (max - min)) * 100;
+  return (
+    <div className={`rounded-xl border border-slate-800 bg-slate-950/60 p-3 ${disabled ? "opacity-50" : ""}`}>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <label className="flex items-center gap-2 text-sm font-medium text-slate-300">
+          <Icon className={`h-4 w-4 ${tone}`} />
+          {label}
+        </label>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="number"
+            value={Number.isInteger(value) ? value : Number(value.toFixed(2))}
+            min={min}
+            max={max}
+            step={step}
+            disabled={disabled}
+            onChange={(e) => {
+              const next = Number(e.target.value);
+              if (Number.isNaN(next)) return;
+              onChange(clamp(next, min, max));
+            }}
+            className="w-[76px] rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-right font-mono text-xs text-slate-100 outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 disabled:cursor-not-allowed"
+          />
+          <span className="w-5 text-[11px] text-slate-500">{suffix}</span>
+        </div>
+      </div>
+
+      <div className="relative flex h-4 items-center">
+        <div className="pointer-events-none absolute inset-x-0 h-1.5 overflow-hidden rounded-full bg-slate-700">
+          <div className={`h-full rounded-full ${tone.replace("text-", "bg-")}`} style={{ width: `${clamp(percent, 0, 100)}%` }} />
+        </div>
+        <input
+          type="range"
+          value={value}
+          min={min}
+          max={max}
+          step={step}
+          disabled={disabled}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="relative z-10 h-4 w-full cursor-pointer disabled:cursor-not-allowed"
+          aria-label={label}
+        />
+      </div>
+
+      <div className="mt-1 flex justify-between font-mono text-[10px] text-slate-600">
+        <span>
+          {min}
+          {suffix}
+        </span>
+        <span>
+          {max}
+          {suffix}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Toggle({ checked, onChange, label, hint, icon: Icon, disabled }) {
+  return (
+    <label className={`flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 transition hover:border-slate-700 ${disabled ? "opacity-50" : ""}`}>
+      <div className="relative mt-0.5 shrink-0">
+        <input type="checkbox" className="peer sr-only" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+        <div className="h-5 w-9 rounded-full bg-slate-700 transition peer-checked:bg-cyan-500 peer-focus-visible:ring-2 peer-focus-visible:ring-cyan-400/50" />
+        <div className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
+      </div>
+      <div className="min-w-0">
+        <p className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
+          {Icon && <Icon className="h-3.5 w-3.5 text-cyan-400" />}
+          {label}
+        </p>
+        {hint && <p className="mt-0.5 text-[11px] leading-snug text-slate-500">{hint}</p>}
+      </div>
+    </label>
+  );
+}
+
+/* ================================================================== */
+/* APLIKASI                                                           */
+/* ================================================================== */
+
+export default function App() {
+  const canvasRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const lastLoadedUrlRef = useRef(null);
+  const videoRef = useRef(null);
+  const videoLoopRef = useRef(0);
+  const videoUrlRef = useRef(null);
+
+  const baseDataRef = useRef(null); // ImageData asli (belum diolah)
+  const rafRef = useRef(0);
+  const noticeTimerRef = useRef(0);
+
+  const [imageReady, setImageReady] = useState(false);
+  const [imageInfo, setImageInfo] = useState(null); // { name, width, height, src, kind }
+  const [mediaKind, setMediaKind] = useState("image");
+  const [videoMeta, setVideoMeta] = useState({ duration: 0, currentTime: 0, playing: false, muted: true, width: 0, height: 0 });
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const [urlInput, setUrlInput] = useState("");
+  const [useProxy, setUseProxy] = useState(true);
+  const [loadMode, setLoadMode] = useState("auto");
+  const [compare, setCompare] = useState(false); // tahan untuk lihat asli
+  const [dragOver, setDragOver] = useState(false);
+  const [pasting, setPasting] = useState(false);
+
+  /* ---------------- state AI (Gemini) ---------------- */
+
+  const [apiKey, setApiKey] = useState(() => readStorage(GEMINI_KEY_STORAGE) || ""); // otomatis dari localStorage
+  const [showKey, setShowKey] = useState(false);
+  const [keyLocked, setKeyLocked] = useState(true); // kunci terkunci otomatis saat ada kunci
+  const [aiModel, setAiModel] = useState(() => readStorage(GEMINI_MODEL_STORAGE) || AI_MODEL_PRIORITY[0]);
+  const [scanning, setScanning] = useState(false);
+  const [aiResult, setAiResult] = useState(null); // { text, violation, model, at }
+  const [aiError, setAiError] = useState("");
+  const abortRef = useRef(null);
+
+  const [brightness, setBrightness] = useState(DEFAULTS.brightness);
+  const [contrast, setContrast] = useState(DEFAULTS.contrast);
+  const [gamma, setGamma] = useState(DEFAULTS.gamma);
+  const [invert, setInvert] = useState(DEFAULTS.invert);
+  const [zoom, setZoom] = useState(DEFAULTS.zoom);
+
+  /* ---------------- pesan sementara ---------------- */
+
+  const flashNotice = useCallback((message) => {
+    setNotice(message);
+    window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => setNotice(""), 2800);
+  }, []);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(noticeTimerRef.current);
+      cancelAnimationFrame(rafRef.current);
+      cancelAnimationFrame(videoLoopRef.current);
+      if (videoUrlRef.current) URL.revokeObjectURL(videoUrlRef.current);
+    },
+    [],
+  );
+
+  /* ---------------- pemrosesan piksel ---------------- */
+
+  const processPixels = useCallback(
+    (canvas, base) => {
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const untouched = brightness === 100 && contrast === 100 && Math.abs(gamma - 1) < 0.001 && !invert;
+
+      // Mode "Tahan: asli" -> tampilkan piksel sumber tanpa olahan.
+      if (compare || untouched) {
+        ctx.putImageData(base, 0, 0);
+        return;
+      }
+
+      const out = new ImageData(new Uint8ClampedArray(base.data), base.width, base.height);
+      const px = out.data;
+
+      const b = brightness / 100;
+      const c = contrast / 100;
+      const lut = Math.abs(gamma - 1) < 0.001 ? null : getGammaLUT(gamma);
+
+      for (let i = 0; i < px.length; i += 4) {
+        // 1) Brightness (multiplikatif) 2) Contrast (di sekitar 128) 3) Gamma 4) Invert
+        let r = clamp((px[i] * b - 128) * c + 128, 0, 255);
+        let g = clamp((px[i + 1] * b - 128) * c + 128, 0, 255);
+        let bl = clamp((px[i + 2] * b - 128) * c + 128, 0, 255);
+
+        if (lut) {
+          r = lut[r];
+          g = lut[g];
+          bl = lut[bl];
+        }
+
+        if (invert) {
+          r = 255 - r;
+          g = 255 - g;
+          bl = 255 - bl;
+        }
+
+        px[i] = r;
+        px[i + 1] = g;
+        px[i + 2] = bl;
+      }
+
+      ctx.putImageData(out, 0, 0);
+    },
+    [brightness, contrast, gamma, invert, compare],
+  );
+
+  /* ---------------- render (throttle rAF) ---------------- */
+
+  const render = useCallback(() => {
+    const canvas = canvasRef.current;
+    const base = baseDataRef.current;
+    if (!canvas || !base) return;
+
+    cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      if (canvas.width !== base.width || canvas.height !== base.height) {
+        canvas.width = base.width;
+        canvas.height = base.height;
+      }
+      processPixels(canvas, base);
+    });
+  }, [processPixels]);
+
+  useEffect(() => {
+    if (imageReady) render();
+  }, [imageReady, render]);
+
+  /* ---------------- memuat media (gambar atau video) ---------------- */
+
+  const loadSingle = useCallback(
+    (src, kind) =>
+      new Promise((resolve, reject) => {
+        if (!src) {
+          reject(new Error("Sumber media kosong."));
+          return;
+        }
+
+        const canvas = canvasRef.current;
+        const video = videoRef.current;
+        if (!canvas || !video) {
+          reject(new Error("Canvas/video tidak tersedia."));
+          return;
+        }
+
+        cancelAnimationFrame(videoLoopRef.current);
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          reject(new Error("Waktu habis saat memuat media (25 detik)."));
+        }, LOAD_TIMEOUT);
+
+        const cleanup = () => window.clearTimeout(timer);
+
+        if (kind === "image") {
+          const img = new window.Image();
+          img.crossOrigin = "anonymous";
+          img.decoding = "async";
+
+          img.onload = () => {
+            if (settled) return;
+            if (!img.naturalWidth || !img.naturalHeight) {
+              cleanup();
+              settled = true;
+              reject(new Error("Gambar tidak memiliki dimensi yang valid."));
+              return;
+            }
+
+            try {
+              canvas.width = img.naturalWidth;
+              canvas.height = img.naturalHeight;
+              const ctx = canvas.getContext("2d", { willReadFrequently: true });
+              ctx.clearRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(img, 0, 0);
+              baseDataRef.current = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            } catch (err) {
+              cleanup();
+              settled = true;
+              if (err?.name === "SecurityError") {
+                reject(new Error("Canvas diblokir CORS — server tidak mengizinkan akses piksel via sumber ini."));
+              } else {
+                reject(err);
+              }
+              return;
+            }
+
+            cleanup();
+            settled = true;
+            resolve({ kind: "image", width: img.naturalWidth, height: img.naturalHeight });
+          };
+
+          img.onerror = () => {
+            if (settled) return;
+            cleanup();
+            settled = true;
+            reject(new Error("Gagal memuat gambar dari sumber ini."));
+          };
+
+          img.src = src;
+        } else {
+          video.crossOrigin = "anonymous";
+          video.playsInline = true;
+          video.muted = true;
+          video.preload = "metadata";
+          video.style.display = "none";
+
+          let metaLoaded = false;
+
+          const onLoadedMetadata = () => {
+            if (settled) return;
+            const { videoWidth, videoHeight, duration } = video;
+            if (!videoWidth || !videoHeight) return;
+            metaLoaded = true;
+
+            const longest = Math.max(videoWidth, videoHeight);
+            const scale = longest > VIDEO_MAX_SIDE ? VIDEO_MAX_SIDE / longest : 1;
+            const drawW = Math.round(videoWidth * scale);
+            const drawH = Math.round(videoHeight * scale);
+
+            canvas.width = drawW;
+            canvas.height = drawH;
+
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            const drawFrame = () => {
+              if (settled || video.paused && !metaLoaded) return;
+              ctx.drawImage(video, 0, 0, drawW, drawH);
+              try {
+                baseDataRef.current = ctx.getImageData(0, 0, drawW, drawH);
+              } catch {}
+              if (!settled && !video.paused) {
+                videoLoopRef.current = requestAnimationFrame(drawFrame);
+              }
+            };
+
+            video.onseeked = drawFrame;
+            video.onplay = () => { videoLoopRef.current = requestAnimationFrame(drawFrame); };
+            video.onpause = () => { cancelAnimationFrame(videoLoopRef.current); };
+            video.onloadedmetadata = null;
+
+            video.currentTime = 0;
+
+            setVideoMeta({ duration: duration || 0, currentTime: 0, playing: false, muted: true, width: drawW, height: drawH });
+
+            cleanup();
+            settled = true;
+            resolve({ kind: "video", width: drawW, height: drawH });
+          };
+
+          video.onerror = () => {
+            if (settled) return;
+            cleanup();
+            settled = true;
+            reject(new Error("Gagal memuat video dari sumber ini."));
+          };
+
+          video.onloadedmetadata = onLoadedMetadata;
+          video.src = src;
+        }
+      }),
+    [],
+  );
+
+  /** Coba sumber demi sumber sampai sukses. Mengembalikan { via, url } dari sumber yang berhasil. */
+  const loadFromSource = useCallback(
+    async (src, label, { forceProxy, kind = "image" } = {}) => {
+      if (!src) throw new Error("Sumber media kosong.");
+      const sources = buildSources(src, { forceProxy, kind });
+      let lastReason = "";
+
+      for (const s of sources) {
+        try {
+          const hasil = await loadSingle(s.url, kind);
+          setImageInfo({ name: label, width: hasil.width, height: hasil.height, src: s.url, kind });
+          setMediaKind(kind);
+          setImageReady(true);
+          return { via: s.via, url: s.url, kind };
+        } catch (err) {
+          lastReason = err?.message || String(err);
+        }
+      }
+
+      throw new Error(
+        lastReason
+          ? `Media gagal dimuat dari ${sources.length} sumber (terakhir: ${lastReason}). Periksa URL-nya, hidupkan 'Proxy otomatis', atau unggah file lokal.`
+          : "Media gagal dimuat. Periksa URL-nya atau unggah file lokal.",
+      );
+    },
+    [loadSingle],
+  );
+
+  const runLoad = useCallback(
+    async (src, label, okMessage, { proxy = false } = {}) => {
+      setIsLoading(true);
+      setError("");
+      setNotice("");
+      setImageReady(false);
+      try {
+        const kind = isVideoUrl(src) ? "video" : "image";
+        const via = await loadFromSource(src, label, { forceProxy: proxy, kind });
+        setZoom(DEFAULTS.zoom);
+        if (okMessage) flashNotice(`${okMessage} (lewat ${via.via})`.trim());
+      } catch (err) {
+        baseDataRef.current = null;
+        setImageInfo(null);
+        setMediaKind("image");
+        setError(err?.message || "Terjadi kesalahan saat memuat media.");
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [loadFromSource, flashNotice],
+  );
+
+  /* ---------------- input: URL ---------------- */
+
+  const handleLoadUrl = useCallback(
+    (e) => {
+      e?.preventDefault();
+      const raw = urlInput.trim();
+      if (!raw) {
+        setError("Masukkan URL gambar terlebih dahulu.");
+        return;
+      }
+      if (!isHttpUrl(raw)) {
+        setError("URL tidak valid. Gunakan format http:// atau https://.");
+        return;
+      }
+      runLoad(raw, raw.split("/").pop()?.split("?")[0] || "gambar-url", "Gambar berhasil dimuat.", { proxy: useProxy });
+    },
+    [urlInput, useProxy, runLoad],
+  );
+
+  /* ---------------- muat otomatis (mode Auto) ---------------- */
+  useEffect(() => {
+    if (loadMode !== "auto") return;
+    const raw = urlInput.trim();
+    if (!raw || !isHttpUrl(raw)) return;
+    if (raw === lastLoadedUrlRef.current) return; // hindari reload ulang URL sama
+    lastLoadedUrlRef.current = raw;
+    runLoad(raw, raw.split("/").pop()?.split("?")[0] || "gambar-url", "Gambar dimuat otomatis (mode Auto).", { proxy: useProxy });
+  }, [loadMode, urlInput, useProxy, runLoad]);
+
+  /* ---------------- input: file lokal ---------------- */
+
+  const handleFile = useCallback(
+    (file) => {
+      if (!file) return;
+      if (!isMediaFile(file)) {
+        setError("File yang dipilih bukan gambar atau video.");
+        return;
+      }
+      if (isVideoFile(file)) {
+        if (file.size > MAX_VIDEO_SIZE) {
+          setError("Ukuran video melebihi 100 MB.");
+          return;
+        }
+      } else if (file.size > MAX_FILE_SIZE) {
+        setError("Ukuran gambar melebihi 25 MB.");
+        return;
+      }
+      const objectUrl = URL.createObjectURL(file);
+      runLoad(objectUrl, file.name || "media-lokal", "File lokal dimuat.").finally(() => {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+      });
+    },
+    [runLoad],
+  );
+
+  const handleFileInput = useCallback(
+    (e) => {
+      handleFile(e.target.files?.[0]);
+      e.target.value = "";
+    },
+    [handleFile],
+  );
+
+  /* ---------------- input: paste (Ctrl+V) ---------------- */
+
+  const loadBlob = useCallback(
+    (blob, name) => {
+      const reader = new FileReader();
+      const kind = blob.type.startsWith("video/") ? "video" : "image";
+      reader.onload = () => runLoad(reader.result, name, `${kind === "video" ? "Video" : "Gambar"} dari clipboard dimuat.`, { proxy: false });
+      reader.onerror = () => setError("Gagal membaca media dari clipboard.");
+      reader.readAsDataURL(blob);
+    },
+    [runLoad],
+  );
+
+  const pasteFromClipboard = useCallback(async () => {
+    setPasting(true);
+    setError("");
+    try {
+      if (!navigator.clipboard?.read) {
+        throw new Error("Browser ini tidak mengizinkan membaca clipboard lewat tombol. Tekan Ctrl+V langsung di halaman ini.");
+      }
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const type = item.types.find((t) => t.startsWith("image/"));
+        if (type) {
+          const blob = await item.getType(type);
+          loadBlob(blob, `clipboard.${type.split("/")[1] || "png"}`);
+          return;
+        }
+      }
+      throw new Error("Clipboard tidak berisi gambar. Salin gambar dulu, lalu coba lagi.");
+    } catch (err) {
+      if (err?.name === "NotAllowedError") {
+        setError("Akses clipboard ditolak. Coba tekan Ctrl+V langsung di halaman ini.");
+      } else {
+        setError(err?.message || "Gagal mengambil gambar dari clipboard.");
+      }
+    } finally {
+      setPasting(false);
+    }
+  }, [loadBlob]);
+
+  useEffect(() => {
+    const onPaste = (e) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.kind === "file" && (item.type.startsWith("image/") || item.type.startsWith("video/"))) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            loadBlob(file, `paste.${file.type.split("/")[1] || "png"}`);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [loadBlob]);
+
+  /* ---------------- drag & drop ---------------- */
+
+  const handleDrop = useCallback(
+    (e) => {
+      e.preventDefault();
+      setDragOver(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (file) handleFile(file);
+    },
+    [handleFile],
+  );
+
+  /* ---------------- kontrol ---------------- */
+
+  const resetAll = useCallback(() => {
+    setBrightness(DEFAULTS.brightness);
+    setContrast(DEFAULTS.contrast);
+    setGamma(DEFAULTS.gamma);
+    setInvert(DEFAULTS.invert);
+    setZoom(DEFAULTS.zoom);
+    flashNotice("Semua pengaturan direset.");
+  }, [flashNotice]);
+
+  const hasChanges = useMemo(() => brightness !== 100 || contrast !== 100 || Math.abs(gamma - 1) > 0.001 || invert || zoom !== 100, [brightness, contrast, gamma, invert, zoom]);
+
+  const downloadResult = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !imageReady) return;
+    const link = document.createElement("a");
+    const base = (imageInfo?.name || "visor").replace(/\.[^.]+$/, "");
+    link.download = `${base}-visor-ai.png`;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+    flashNotice("Hasil diunduh sebagai PNG.");
+  }, [imageReady, imageInfo, flashNotice]);
+
+  /* ---------------- AI: deteksi pelanggaran (Gemini) ---------------- */
+
+  // API key & model pilihan otomatis tersimpan di localStorage setiap kali diubah.
+  useEffect(() => {
+    writeStorage(GEMINI_KEY_STORAGE, apiKey.trim());
+  }, [apiKey]);
+
+  useEffect(() => {
+    if (aiModel) writeStorage(GEMINI_MODEL_STORAGE, aiModel);
+  }, [aiModel]);
+
+  // Batalkan request yang masih berjalan saat komponen dilepas.
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    [],
+  );
+
+  /** Ambil canvas aktif sebagai JPEG base64 (tanpa prefix data URL). */
+  const canvasToJpegBase64 = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) throw new Error("Canvas tidak tersedia.");
+
+    // Turunkan resolusi bila terlalu besar agar payload & waktu respons wajar.
+    const longest = Math.max(canvas.width, canvas.height);
+    let source = canvas;
+    if (longest > AI_MAX_SIDE) {
+      const scale = AI_MAX_SIDE / longest;
+      source = document.createElement("canvas");
+      source.width = Math.round(canvas.width * scale);
+      source.height = Math.round(canvas.height * scale);
+      const sctx = source.getContext("2d");
+      sctx.imageSmoothingQuality = "high";
+      sctx.drawImage(canvas, 0, 0, source.width, source.height);
+    }
+
+    const dataUrl = source.toDataURL("image/jpeg", 0.8);
+    const base64 = dataUrl.split(",")[1] || "";
+    if (!base64) throw new Error("Gagal mengambil data gambar dari canvas.");
+    return { base64, width: source.width, height: source.height };
+  }, []);
+
+  const scanViolations = useCallback(async () => {
+    if (!imageReady) {
+      setAiError("Muat gambar terlebih dahulu sebelum memindai.");
+      return;
+    }
+    const key = apiKey.trim();
+    if (!key) {
+      setAiError("Masukkan Gemini API Key terlebih dahulu.");
+      return;
+    }
+
+    setAiError("");
+    setAiResult(null);
+    setScanning(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const timer = window.setTimeout(() => controller.abort(), AI_TIMEOUT);
+
+    try {
+      const { base64, width, height } = canvasToJpegBase64();
+
+      // Coba model satu per satu sampai sukses. Jika Gemini menolak model
+      // yang dipakai, ambil model rekomendasi dari pesan error dan coba lagi.
+      let tried = [];
+      let lastErr = null;
+      let modelQueue = [aiModel, ...AI_MODEL_PRIORITY.filter((m) => m !== aiModel)];
+
+      let ok = false;
+      for (const model of modelQueue) {
+        if (tried.includes(model)) continue;
+        tried.push(model);
+
+        let res;
+        try {
+          res = await fetch(geminiEndpoint(model), {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: "user",
+                  parts: [{ text: AI_PROMPT }, { inline_data: { mime_type: "image/jpeg", data: base64 } }],
+                },
+              ],
+              generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
+            }),
+          });
+        } catch (err) {
+          lastErr = err;
+          continue;
+        }
+
+        const payload = await res.json().catch(() => null);
+
+        if (!res.ok) {
+          const msg = payload?.error?.message || `Permintaan gagal (HTTP ${res.status}).`;
+          // Jika error menyebutkan model tidak tersedia / baru di-update,
+          // ambil model yang disarankan dari pesan dan masukkan ke antrian.
+          const suggested = extractRecommendedModel(msg);
+          if (suggested && !tried.includes(suggested) && !modelQueue.includes(suggested)) {
+            modelQueue.push(suggested);
+          }
+          if (res.status === 400 && /api key/i.test(msg)) {
+            lastErr = new Error("Gemini API Key tidak valid. Periksa kembali key Anda.");
+            break;
+          }
+          if (res.status === 403) {
+            lastErr = new Error("Akses ditolak (403). Pastikan API Key aktif dan Gemini API sudah diaktifkan di Google AI Studio.");
+            break;
+          }
+          if (res.status === 429) {
+            lastErr = new Error("Kuota / rate limit Gemini tercapai (429). Tunggu sebentar lalu coba lagi.");
+            break;
+          }
+          lastErr = new Error(`${model}: ${msg}`);
+          continue;
+        }
+
+        const blockReason = payload?.promptFeedback?.blockReason;
+        const text = extractGeminiText(payload).trim();
+
+        if (!text) {
+          if (blockReason) {
+            lastErr = new Error(`Gambar ditolak oleh filter keamanan Gemini (${blockReason}).`);
+            break;
+          }
+          const finish = payload?.candidates?.[0]?.finishReason;
+          lastErr = new Error(`Gemini tidak mengembalikan teks${finish ? ` (finishReason: ${finish})` : ""}. Coba lagi atau gunakan gambar lain.`);
+          break;
+        }
+
+        if (model !== aiModel) setAiModel(model); // ingat model yang berhasil
+        ok = true;
+        setAiResult({ text, violation: isViolationText(text), model, at: new Date(), size: `${width}×${height}` });
+        break;
+      }
+
+      if (!ok) throw lastErr || new Error("Gagal memindai gambar dari semua model yang tersedia.");
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        setAiError("Permintaan dibatalkan atau melebihi batas waktu 60 detik.");
+      } else if (err instanceof TypeError) {
+        setAiError("Tidak bisa menghubungi Gemini API. Periksa koneksi internet atau pemblokir (adblock/CORS).");
+      } else {
+        setAiError(err?.message || "Gagal memindai gambar.");
+      }
+    } finally {
+      window.clearTimeout(timer);
+      abortRef.current = null;
+      setScanning(false);
+    }
+  }, [imageReady, apiKey, aiModel, canvasToJpegBase64]);
+
+  /* ================================================================== */
+  /* UI                                                                 */
+  /* ================================================================== */
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-cyan-500/30">
+      {/* Latar dekoratif */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div className="absolute -top-48 left-1/4 h-96 w-96 rounded-full bg-cyan-500/10 blur-[130px]" />
+        <div className="absolute -bottom-48 right-1/4 h-96 w-96 rounded-full bg-indigo-500/10 blur-[130px]" />
+      </div>
+
+      <div className="relative mx-auto flex min-h-screen max-w-[1800px] flex-col px-3 py-4 lg:px-6">
+        {/* ================= HEADER ================= */}
+        <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-600 shadow-lg shadow-cyan-500/20">
+              <ScanEye className="h-6 w-6 text-slate-950" strokeWidth={2.4} />
+            </div>
+            <div>
+              <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight">
+                visor-ai
+                <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-300">beta</span>
+              </h1>
+              <p className="text-xs text-slate-400">Alat audit foto gelap — bongkar detail di area bayangan ekstrem.</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span
+              className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium sm:flex ${
+                imageInfo ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : "border-slate-800 bg-slate-900/60 text-slate-500"
+              }`}>
+              {imageInfo ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+              {imageInfo ? "Canvas aman diedit" : "Belum ada gambar"}
+            </span>
+              {imageInfo ? (
+                <span className="hidden items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 font-mono text-[11px] text-slate-400 md:flex">
+                  <Eye className="h-3.5 w-3.5 text-cyan-400" />
+                  {imageInfo.kind === "video" ? <Play className="h-3.5 w-3.5" /> : <Image className="h-3.5 w-3.5" />}
+                  {mediaKind === "video" ? `Video ${imageInfo.width}×${imageInfo.height}` : `${imageInfo.width}×${imageInfo.height}`} px
+                </span>
+              ) : null}
+            <button
+              type="button"
+              onClick={downloadResult}
+              disabled={!imageReady}
+              className="flex items-center gap-2 rounded-lg bg-cyan-500 px-3.5 py-2 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40">
+              <Download className="h-4 w-4" />
+              Ekspor PNG
+            </button>
+          </div>
+        </header>
+
+        {/* ================= BANNERS ================= */}
+        {error && (
+          <div className="mb-3 flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-200">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            <p className="flex-1">{error}</p>
+            <button type="button" onClick={() => setError("")} className="rounded p-1 text-red-300 transition hover:bg-red-500/20" aria-label="Tutup pesan">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {notice && (
+          <div className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-sm text-emerald-200">
+            <Check className="h-4 w-4" />
+            {notice}
+          </div>
+        )}
+
+        {/* ================= LAYOUT ================= */}
+        <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_400px]">
+          {/* ---------- PANEL KIRI: KANVAS ---------- */}
+          <section className="flex min-h-[440px] flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/40 backdrop-blur lg:h-[calc(100vh-116px)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-slate-200">{imageInfo ? imageInfo.name : "Kanvas"}</p>
+                <p className="font-mono text-[11px] text-slate-500">
+                  Zoom {zoom}% · {invert ? "Invert ON" : "Warna normal"} · {imageInfo ? `${imageInfo.width}×${imageInfo.height}` : "—"}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => clamp(z - 25, 50, 400))}
+                  disabled={!imageReady}
+                  className="rounded-md border border-slate-700 bg-slate-900 p-1.5 text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-30"
+                  aria-label="Perkecil">
+                  <ZoomOut className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom(100)}
+                  disabled={!imageReady}
+                  className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-xs text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-30">
+                  {zoom}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => clamp(z + 25, 50, 400))}
+                  disabled={!imageReady}
+                  className="rounded-md border border-slate-700 bg-slate-900 p-1.5 text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-30"
+                  aria-label="Perbesar">
+                  <ZoomIn className="h-4 w-4" />
+                </button>
+                <span className="mx-1 h-5 w-px bg-slate-800" />
+                <button
+                  type="button"
+                  onMouseDown={() => imageReady && setCompare(true)}
+                  onMouseUp={() => setCompare(false)}
+                  onMouseLeave={() => setCompare(false)}
+                  onTouchStart={() => imageReady && setCompare(true)}
+                  onTouchEnd={() => setCompare(false)}
+                  disabled={!imageReady}
+                  className={`hidden rounded-md border px-2 py-1.5 text-xs font-medium transition sm:block ${
+                    compare ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300" : "border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300"
+                  } disabled:opacity-30`}>
+                  Tahan: asli
+                </button>
+
+                {/* Kontrol video (hanya ditampilkan saat media adalah video) */}
+                {mediaKind === "video" && (
+                  <>
+                    <span className="mx-1 h-5 w-px bg-slate-800" />
+                    <button
+                      type="button"
+                      onClick={() => videoRef.current?.play().catch(() => {})}
+                      disabled={!imageReady}
+                      className="rounded-md border border-slate-700 bg-slate-900 p-1.5 text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-30"
+                      aria-label="Putar video">
+                      <Play className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => videoRef.current?.pause()}
+                      disabled={!imageReady}
+                      className="rounded-md border border-slate-700 bg-slate-900 p-1.5 text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-30"
+                      aria-label="Jeda video">
+                      <Pause className="h-4 w-4" />
+                    </button>
+                    <input
+                      type="range"
+                      min="0"
+                      max={videoMeta.duration || 1}
+                      value={videoMeta.currentTime}
+                      step="0.1"
+                      disabled={!imageReady || mediaKind !== "video"}
+                      onChange={(e) => {
+                        const v = videoRef.current;
+                        if (v) v.currentTime = Number(e.target.value);
+                      }}
+                      className="w-24 h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-cyan-500 disabled:opacity-30"
+                      aria-label="Seek video"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const v = videoRef.current;
+                        if (v) v.muted = !v.muted;
+                        setVideoMeta((p) => ({ ...p, muted: v.muted }));
+                      }}
+                      disabled={!imageReady}
+                      className="rounded-md border border-slate-700 bg-slate-900 p-1.5 text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-30"
+                      aria-label="Matikan/Nyalakan suara">
+                      <Volume2 className="h-4 w-4" />
+                    </button>
+                    <span className="text-[10px] text-slate-500 w-12 text-right">
+                      {videoMeta.duration ? `${Math.floor(videoMeta.currentTime)}/${Math.floor(videoMeta.duration)}` : "—"}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Stage */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={handleDrop}
+              onClick={() => !imageReady && !isLoading && fileInputRef.current?.click()}
+              className={`relative flex flex-1 items-start justify-center overflow-auto p-4 ${dragOver ? "bg-cyan-500/5 ring-2 ring-inset ring-cyan-500/40" : ""} ${!imageReady ? "cursor-pointer" : ""}`}
+              style={{
+                backgroundImage:
+                  "linear-gradient(45deg, #0b1220 25%, transparent 25%), linear-gradient(-45deg, #0b1220 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #0b1220 75%), linear-gradient(-45deg, transparent 75%, #0b1220 75%)",
+                backgroundSize: "22px 22px",
+                backgroundPosition: "0 0, 0 11px, 11px -11px, -11px 0px",
+              }}>
+              <canvas
+                ref={canvasRef}
+                className={`h-auto rounded-lg bg-slate-950 shadow-2xl shadow-black/60 ring-1 ring-slate-800 ${imageReady ? "block" : "hidden"}`}
+                style={{ width: `${zoom}%`, minWidth: "120px", transition: "width 160ms ease-out" }}
+              />
+              <video
+                ref={videoRef}
+                className="hidden"
+                playsInline
+                muted
+                preload="metadata"
+              />
+
+              {/* Placeholder */}
+              {!imageReady && !isLoading && (
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
+                  <div className="grid h-16 w-16 place-items-center rounded-2xl border border-slate-800 bg-slate-900/80">{dragOver ? <ImageOff className="h-7 w-7 text-cyan-400" /> : <Upload className="h-7 w-7 text-slate-500" />}</div>
+                  <div>
+                    <p className="text-sm font-medium text-slate-300">Tarik gambar ke sini, tempel dengan Ctrl+V, atau pilih sumber di panel kanan</p>
+                    <p className="mt-1 text-xs text-slate-500">PNG · JPG · WEBP · GIF · AVIF (gambar, maks. 25 MB) · MP4 · WEBM · MOV (video, maks. 100 MB)</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Loading */}
+              {isLoading && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/60 backdrop-blur-sm">
+                  <Loader2 className="h-7 w-7 animate-spin text-cyan-400" />
+                  <p className="text-sm text-slate-300">Memuat gambar…</p>
+                </div>
+              )}
+
+              {/* Badge mode asli */}
+              {compare && imageReady && <div className="pointer-events-none absolute left-6 top-6 rounded-md bg-cyan-500 px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-slate-950">Asli</div>}
+            </div>
+          </section>
+
+          {/* ---------- PANEL KANAN: KONTROL ---------- */}
+          <aside className="flex flex-col gap-3 lg:h-[calc(100vh-116px)] lg:overflow-y-auto lg:pr-1">
+            {/* Sumber gambar */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-3.5 backdrop-blur">
+              <h2 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-slate-200">
+                <Link2 className="h-4 w-4 text-cyan-400" />
+                Sumber Gambar
+              </h2>
+
+              <form onSubmit={handleLoadUrl} className="space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                    placeholder="https://contoh.com/foto-gelap.jpg"
+                    spellCheck={false}
+                    className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20"
+                  />
+                  <button type="submit" disabled={isLoading} className="rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-900 transition hover:bg-white disabled:opacity-50">
+                    {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Muat"}
+                  </button>
+                </div>
+
+                <Toggle
+                  checked={useProxy}
+                  onChange={setUseProxy}
+                  label="Proxy otomatis"
+                  hint="Saat aktif, gambar yang diblokir CORS oleh server asli dimuat lewat proxy (dev server / corsproxy.io / allorigins / images.weserv.nl) agar pikselnya bisa dibaca & diedit di canvas."
+                />
+
+                {/* Mode muat: Auto (otomatis saat URL diubah) atau Manual (tombol Muat) */}
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setLoadMode("auto")}
+                    className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                      loadMode === "auto"
+                        ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300"
+                        : "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-cyan-300"
+                    }`}
+                    aria-pressed={loadMode === "auto"}>
+                    Auto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLoadMode("manual")}
+                    className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                      loadMode === "manual"
+                        ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300"
+                        : "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-cyan-300"
+                    }`}
+                    aria-pressed={loadMode === "manual"}>
+                    Manual
+                  </button>
+                </div>
+              </form>
+
+              <div className="my-2.5 h-px bg-slate-800" />
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm font-medium text-slate-200 transition hover:border-cyan-500/60 hover:text-cyan-300">
+                  <Upload className="h-4 w-4" />
+                  Unggah
+                </button>
+                <button
+                  type="button"
+                  onClick={pasteFromClipboard}
+                  disabled={pasting}
+                  className="flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm font-medium text-slate-200 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-50">
+                  {pasting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clipboard className="h-4 w-4" />}
+                  Paste
+                </button>
+              </div>
+              <p className="mt-1.5 text-center text-[11px] text-slate-500">
+                atau tekan <kbd className="rounded border border-slate-700 bg-slate-800 px-1 font-mono text-[10px]">Ctrl</kbd> + <kbd className="rounded border border-slate-700 bg-slate-800 px-1 font-mono text-[10px]">V</kbd>
+              </p>
+
+              <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileInput} className="hidden" />
+            </div>
+
+            {/* Slider */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-3.5 backdrop-blur">
+              <div className="mb-2.5 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+                  <SlidersHorizontal className="h-4 w-4 text-cyan-400" />
+                  Manipulasi Ekstrem
+                </h2>
+                {hasChanges && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">diedit</span>}
+              </div>
+
+              <div className="space-y-2">
+                <Slider icon={Sun} label="Brightness" value={brightness} min={0} max={1000} step={1} suffix="%" tone="text-amber-400" onChange={setBrightness} disabled={!imageReady} />
+                <Slider icon={Contrast} label="Contrast" value={contrast} min={0} max={1000} step={1} suffix="%" tone="text-fuchsia-400" onChange={setContrast} disabled={!imageReady} />
+                <Slider icon={Sparkles} label="Gamma / Exposure" value={gamma} min={0.1} max={4} step={0.05} suffix="×" tone="text-cyan-400" onChange={setGamma} disabled={!imageReady} />
+                <Slider icon={ZoomIn} label="Zoom Kanvas" value={zoom} min={50} max={400} step={5} suffix="%" tone="text-emerald-400" onChange={setZoom} disabled={!imageReady} />
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInvert((v) => !v)}
+                  disabled={!imageReady}
+                  className={`flex items-center justify-center gap-2 rounded-lg border px-2.5 py-2 text-sm font-medium transition disabled:opacity-40 ${
+                    invert ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300" : "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-cyan-300"
+                  }`}>
+                  <Contrast className="h-4 w-4" />
+                  {invert ? "Invert: ON" : "Invert Warna"}
+                </button>
+                <button
+                  type="button"
+                  onClick={resetAll}
+                  className="flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm font-medium text-slate-200 transition hover:border-rose-500/60 hover:text-rose-300">
+                  <RotateCcw className="h-4 w-4" />
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            {/* ============ AI: Deteksi Pelanggaran ============ */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-3.5 backdrop-blur">
+              <div className="mb-2.5 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+                  <BrainCircuit className="h-4 w-4 text-cyan-400" />
+                  Deteksi Pelanggaran
+                  <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-400">AI</span>
+                </h2>
+                {apiKey.trim() && (
+                  <span className="flex items-center gap-1 text-[10px] font-medium text-emerald-400">
+                    <Lock className="h-3 w-3" />
+                    tersimpan
+                  </span>
+                )}
+              </div>
+
+              {/* API Key */}
+              <label className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                Gemini API Key
+                {keyLocked && (
+                  <span className="rounded border border-slate-700 bg-slate-800 px-1 py-0 text-[9px] font-semibold uppercase tracking-wide text-slate-300">terkunci</span>
+                )}
+              </label>
+              <div className="flex gap-1.5">
+                <div className="relative min-w-0 flex-1">
+                  <KeyRound className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type={showKey ? "text" : "password"}
+                    value={apiKey}
+                    onChange={keyLocked ? undefined : (e) => setApiKey(e.target.value)}
+                    readOnly={keyLocked}
+                    placeholder="AIza... atau AQ..."
+                    autoComplete="off"
+                    spellCheck={false}
+                    className={`w-full rounded-lg border py-1.5 pl-7 pr-7 font-mono text-xs outline-none transition focus:ring-2 focus:ring-cyan-500/20 ${
+                      keyLocked
+                        ? "cursor-not-allowed border-slate-800 bg-slate-900/60 text-slate-500"
+                        : "border-slate-700 bg-slate-950 text-slate-100 placeholder:text-slate-600 focus:border-cyan-500"
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((v) => !v)}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-500 transition hover:text-cyan-300"
+                    aria-label={showKey ? "Sembunyikan API Key" : "Tampilkan API Key"}>
+                    {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setKeyLocked((v) => !v)}
+                  className={`flex items-center gap-1 rounded-lg border px-2 text-xs font-medium transition ${
+                    keyLocked
+                      ? "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-cyan-300"
+                      : "border-cyan-500/60 bg-cyan-500/15 text-cyan-300"
+                  }`}
+                  aria-label={keyLocked ? "Buka kunci API Key" : "Kunci API Key"}>
+                  {keyLocked ? <LockOpen className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                  <span className="hidden sm:inline">{keyLocked ? "Buka" : "Kunci"}</span>
+                </button>
+                {apiKey && (
+                  <button
+                    type="button"
+                    onClick={() => setApiKey("")}
+                    disabled={keyLocked}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 text-slate-400 transition hover:border-rose-500/60 hover:text-rose-300 disabled:opacity-40"
+                    aria-label="Hapus API Key">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-[10px] leading-snug text-slate-500">
+                Disimpan otomatis di <span className="text-slate-400">localStorage</span> browser ini. Key dikirim langsung dari browser ke Google — jangan pakai key produksi.
+              </p>
+
+              {/* Tombol scan */}
+              <button
+                type="button"
+                onClick={scanViolations}
+                disabled={scanning || !imageReady}
+                className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-cyan-500 to-indigo-500 px-3 py-2 text-sm font-semibold text-slate-950 shadow-lg shadow-cyan-500/10 transition hover:from-cyan-400 hover:to-indigo-400 disabled:cursor-not-allowed disabled:from-slate-700 disabled:to-slate-700 disabled:text-slate-400 disabled:shadow-none">
+                {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkle className="h-4 w-4" />}
+                {scanning ? "AI sedang memeriksa…" : "Scan Pelanggaran (AI)"}
+              </button>
+
+              {/* Loading */}
+              {scanning && (
+                <div className="mt-2.5 overflow-hidden rounded-xl border border-cyan-500/30 bg-cyan-500/5">
+                  <div className="flex items-center gap-2.5 px-3 py-2.5 text-xs text-cyan-200">
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-cyan-400" />
+                    <div>
+                      <p className="font-medium">Menganalisis area gelap & samar…</p>
+                      <p className="mt-0.5 text-[10px] text-slate-500">Gambar yang sudah diterangkan dikirim ke Gemini.</p>
+                    </div>
+                  </div>
+                  <div className="h-0.5 w-full bg-slate-800">
+                    <div className="h-full w-1/3 animate-pulse bg-cyan-400" />
+                  </div>
+                </div>
+              )}
+
+              {/* Error AI */}
+              {aiError && !scanning && (
+                <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <p className="flex-1 break-words">{aiError}</p>
+                  <button type="button" onClick={() => setAiError("")} className="text-amber-300 hover:text-amber-100" aria-label="Tutup error">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Hasil */}
+              {aiResult && !scanning && (
+                <div className={`mt-2.5 rounded-xl border px-3 py-2.5 ${aiResult.violation ? "border-red-500/40 bg-red-500/10" : "border-emerald-500/40 bg-emerald-500/10"}`}>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <p className={`flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide ${aiResult.violation ? "text-red-300" : "text-emerald-300"}`}>
+                      {aiResult.violation ? <ShieldAlert className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
+                      {aiResult.violation ? "Terindikasi Pelanggaran" : "Aman"}
+                    </p>
+                    <span className="font-mono text-[10px] text-slate-500">{aiResult.size}</span>
+                  </div>
+
+                  <div className="max-h-56 overflow-y-auto pr-1">
+                    <p className={`whitespace-pre-wrap break-words text-xs leading-relaxed ${aiResult.violation ? "text-red-100" : "text-emerald-100"}`}>{aiResult.text}</p>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between border-t border-white/5 pt-1.5">
+                    <span className="text-[10px] text-slate-500">Gemini · {aiResult.at.toLocaleTimeString("id-ID")}</span>
+                    <button type="button" onClick={scanViolations} className="text-[10px] font-medium text-slate-400 transition hover:text-cyan-300">
+                      Scan ulang
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!imageReady && !aiResult && !aiError && <p className="mt-2 text-center text-[11px] text-slate-500">Muat gambar untuk mengaktifkan pemindaian.</p>}
+            </div>
+
+            {/* Tips */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/30 p-3.5 text-xs leading-relaxed text-slate-400">
+              <p className="mb-1.5 flex items-center gap-2 font-semibold text-slate-300">
+                <Info className="h-3.5 w-3.5 text-cyan-400" />
+                Tips audit foto gelap
+              </p>
+              <ul className="list-inside list-disc space-y-1 text-slate-500">
+                <li>
+                  Naikkan <span className="text-slate-300">Gamma</span> dulu (1.5–3.0) agar bayangan pekat terbuka sebelum menambah Brightness.
+                </li>
+                <li>Brightness tinggi tanpa Gamma membuat noise lebih terlihat.</li>
+                <li>Invert membantu memeriksa artefak kompresi di area hitam.</li>
+                <li>Jika canvas kosong / error CORS, hidupkan "Proxy otomatis" atau unggah file lokal.</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  );
+}

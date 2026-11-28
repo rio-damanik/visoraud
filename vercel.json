@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "builds": [
+    { "src": "package.json", "use": "@vercel/static-build", "config": { "distDir": "dist" } }
+  ],
+  "routes": [
+    { "src": "/api/img(.*)", "dest": "/api/img.js" },
+    { "src": "/(.*)", "dest": "/dist/$1" }
+  ],
+  "github": {
+    "silent": false
+  }
+}
