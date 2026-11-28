@@ -4,11 +4,7 @@
   "outputDirectory": "dist",
   "functions": {
     "api/img.js": {
-      "runtime": "@vercel/node",
       "maxDuration": 60
     }
-  },
-  "rewrites": [
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
-  ]
+  }
 }
