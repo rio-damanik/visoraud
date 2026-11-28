@@ -40,17 +40,24 @@ export default async function handler(req, res) {
       return;
     }
 
-    const buffer = Buffer.from(await upstream.arrayBuffer());
     const type = upstream.headers.get("content-type") || "application/octet-stream";
+    const isVideo = /^video\//i.test(type);
+    const upstreamStatus = upstream.status;
+    const isPartial = upstreamStatus === 206;
 
-    res.status(200);
+    // Stream untuk video di Vercel serverless (buffer tetap diterima untuk file < 6MB)
+    const buffer = Buffer.from(await upstream.arrayBuffer());
+
+    res.status(isPartial ? 206 : 200);
     res.setHeader("Content-Type", type);
-    res.setHeader("Content-Length", String(buffer.length));
+    if (!isPartial || !upstream.headers.get("content-range")) {
+      res.setHeader("Content-Length", String(buffer.length));
+    }
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Headers", "Range");
     res.setHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Content-Type");
+    res.setHeader("Accept-Ranges", "bytes");
     if (upstream.headers.get("content-range")) res.setHeader("Content-Range", upstream.headers.get("content-range"));
-    if (req.headers.range && upstream.status === 206) res.setHeader("Content-Range", upstream.headers.get("content-range") || "");
     res.setHeader("Cache-Control", "public, max-age=604800, immutable");
     res.send(buffer);
   } catch (err) {

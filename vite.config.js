@@ -38,8 +38,9 @@ function imageProxyPlugin() {
     const baseHeaders = {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 VisorAI/1.0',
-      Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+      Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,video/*,*/*;q=0.8',
       'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+      ...(req.headers.range ? { Range: req.headers.range } : {}),
     }
 
     try {
@@ -61,8 +62,46 @@ function imageProxyPlugin() {
         return
       }
 
-      const buffer = Buffer.from(await upstream.arrayBuffer())
       const type = upstream.headers.get('content-type') || 'application/octet-stream'
+      const isVideo = /^video\//i.test(type)
+      const upstreamStatus = upstream.status
+      const isPartial = upstreamStatus === 206
+
+      // Stream response untuk video (hindari buffer file besar di memori)
+      const body = upstream.body
+      if (body && isVideo) {
+        res.statusCode = isPartial ? 206 : 200
+        res.setHeader('Content-Type', type)
+        res.setHeader('Access-Control-Allow-Origin', '*')
+        res.setHeader('Access-Control-Allow-Headers', 'Range')
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Content-Type')
+        res.setHeader('Accept-Ranges', 'bytes')
+        if (upstream.headers.get('content-length'))
+          res.setHeader('Content-Length', upstream.headers.get('content-length'))
+        if (upstream.headers.get('content-range'))
+          res.setHeader('Content-Range', upstream.headers.get('content-range'))
+        res.setHeader('Cache-Control', 'public, max-age=604800, immutable')
+
+        // Pipe stream ke client
+        const reader = body.getReader()
+        const pump = () => {
+          reader.read().then(({ done, value }) => {
+            if (done) {
+              res.end()
+              return
+            }
+            res.write(value)
+            pump()
+          }).catch((err) => {
+            res.end()
+          })
+        }
+        pump()
+        return
+      }
+
+      // Gambar: buffer seperti biasa
+      const buffer = Buffer.from(await upstream.arrayBuffer())
 
       res.statusCode = 200
       res.setHeader('Content-Type', type)
@@ -73,7 +112,7 @@ function imageProxyPlugin() {
     } catch (err) {
       res.statusCode = 502
       res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-      res.end(`Proxy gagal mengambil gambar: ${err?.message || err}`)
+      res.end(`Proxy gagal mengambil media: ${err?.message || err}`)
     }
   }
 
