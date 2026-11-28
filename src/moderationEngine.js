@@ -660,6 +660,52 @@ function combineDecisions(decisions) {
 }
 
 /* ================================================================== */
+/* TEXT VIOLATION DETECTION (shared with App.jsx)                     */
+/* ================================================================== */
+
+/**
+ * Periksa apakah teks respons AI mengindikasikan pelanggaran.
+ * Digunakan oleh App.jsx dan moderationEngine secara konsisten.
+ */
+function isViolationText(text) {
+  const t = (text || "").toUpperCase();
+  if (/TERINDIKASI\s+PELANGGARAN/.test(t)) return true;
+  if (/STATUS\s*:?[\s*]*AMAN/.test(t) || /^\W*AMAN\b/.test(t.trim())) return false;
+  return /PELANGGARAN/.test(t) && !/TIDAK\s+ADA\s+PELANGGARAN/.test(t);
+}
+
+/**
+ * Ekstrak objek yang terdeteksi dari teks respons AI.
+ * Digunakan oleh App.jsx dan universalMediaAnalyzer secara konsisten.
+ */
+function extractDetectedObjects(text) {
+  if (!text) return [];
+  const objects = [];
+  const objectKeywords = [
+    "pistol", "senjata", "senapan", "rifle", "pisau", "pedang", "golok", "parang", "keris",
+    "senjata api", "pistol air", "nerf", "airsoft", "paintball", "water gun", "watergun",
+    "senjata mainan", "pedang mainan", "pisau mainan", "replika", "properti", "cosplay",
+    "rokok", "vape", "alkohol", "minuman beralkohol", "narkoba", "ganja", "narkotika",
+    "telanjang", "bugil", "pakaian dalam", "lingerie", "bikini", "kostum",
+    "darah", "luka", "kecelakaan", "kekerasan", "pemukulan", "penganiayaan",
+    "narkoba", "ganja", "bong", "drug", "drugs", "drug paraphernalia",
+    "judi", "taruhan", "slot", "kasino", "casino", "poker", "taruhan uang",
+    "penipuan", "scam", "phishing", "investasi bodong", "hadiah palsu",
+    "data pribadi", "ktp", "sim", "npwp", "rekening", "nomor hp", "qr code",
+    "senjata tajam", "bahan peledak", "bom", "granat", "ranjau",
+    "demo", "unjuk rasa", "aksi", "protes", "kerusuhan",
+    "merokok", "alkohol", "rokok", "vape", "minuman beralkohol",
+    "senjata api", "pistol", "senapan", "amunisi", "peluru", "bahan peledak",
+  ];
+  for (const kw of objectKeywords) {
+    if (text.toLowerCase().includes(kw.toLowerCase())) {
+      objects.push(kw);
+    }
+  }
+  return [...new Set(objects)];
+}
+
+/* ================================================================== */
 /* EXPORTS                                                            */
 /* ================================================================== */
 
@@ -673,6 +719,8 @@ export {
   detectMinor,
   decideModeration,
   combineDecisions,
+  isViolationText,
+  extractDetectedObjects,
   // Expose kamus for UI
   kamusData,
 };

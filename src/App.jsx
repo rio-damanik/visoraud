@@ -10,7 +10,11 @@ import {
   GEMINI_MODELS_URL,
 } from "./mappings";
 import { convertVideoToMp4, cleanup as ffmpegCleanup, getLastError as getFfmpegError } from "./ffmpegService";
-import { decideModeration } from "./moderationEngine";
+import { decideModeration, extractDetectedObjects } from "./moderationEngine";
+import { universalMediaAnalyzer } from "./universalMediaAnalyzer";
+import { apiRouter, ROUTING_MODES } from "./apiRouter";
+import { quotaManager } from "./quotaManager";
+import { registerAllProviders, getAvailableProviderIds } from "./providerRegistry";
 import {
   Eye,
   EyeOff,
@@ -186,41 +190,6 @@ function extractGeminiText(data) {
   return texts.join("\n\n") || data.output_text || data.text || "";
 }
 
-function isViolationText(text) {
-  const t = (text || "").toUpperCase();
-  if (/TERINDIKASI\s+PELANGGARAN/.test(t)) return true;
-  if (/STATUS\s*:?[\s*]*AMAN/.test(t) || /^\W*AMAN\b/.test(t.trim())) return false;
-  return /PELANGGARAN/.test(t) && !/TIDAK\s+ADA\s+PELANGGARAN/.test(t);
-}
-
-/** Ekstrak objek yang terdeteksi dari teks respons AI. */
-function extractDetectedObjects(text) {
-  if (!text) return [];
-  const objects = [];
-  const objectKeywords = [
-    "pistol", "senjata", "senapan", "rifle", "pisau", "pedang", "golok", "parang", "keris",
-    "senjata api", "pistol air", "nerf", "airsoft", "paintball", "water gun", "watergun",
-    "senjata mainan", "pedang mainan", "pisau mainan", "replika", "properti", "cosplay",
-    "rokok", "vape", "alkohol", "minuman beralkohol", "narkoba", "ganja", "narkotika",
-    "telanjang", "bugil", "pakaian dalam", "lingerie", "bikini", "kostum",
-    "darah", "luka", "kecelakaan", "kekerasan", "pemukulan", "penganiayaan",
-    "narkoba", "ganja", "bong", "drug", "drugs", "drug paraphernalia",
-    "judi", "taruhan", "slot", "kasino", "casino", "poker", "taruhan uang",
-    "penipuan", "scam", "phishing", "investasi bodong", "hadiah palsu",
-    "data pribadi", "ktp", "sim", "npwp", "rekening", "nomor hp", "qr code",
-    "senjata tajam", "bahan peledak", "bom", "granat", "ranjau",
-    "demo", "unjuk rasa", "aksi", "protes", "kerusuhan",
-    "merokok", "alkohol", "rokok", "vape", "minuman beralkohol",
-    "senjata api", "pistol", "senapan", "amunisi", "peluru", "bahan peledak",
-  ];
-  for (const kw of objectKeywords) {
-    if (text.toLowerCase().includes(kw.toLowerCase())) {
-      objects.push(kw);
-    }
-  }
-  return [...new Set(objects)];
-}
-
 /* ================================================================== */
 /* SUB-KOMPONEN (tetap di file yang sama)                             */
 /* ================================================================== */
@@ -354,6 +323,20 @@ export default function App() {
   const [aiResult, setAiResult] = useState(null); // { text, violation, model, at }
   const [aiError, setAiError] = useState("");
   const abortRef = useRef(null);
+
+  /* ---------------- state AI multi-provider ---------------- */
+
+  const [apiKeys, setApiKeys] = useState(() => {
+    try {
+      const raw = readStorage("visor-ai.api-keys");
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [routingMode, setRoutingMode] = useState(ROUTING_MODES.AUTO);
+  const [selectedProvider, setSelectedProvider] = useState(null);
+  const [providerStatuses, setProviderStatuses] = useState([]);
 
   /* --- Moderation state --- */
   const [moderationResult, setModerationResult] = useState(null);
@@ -1039,6 +1022,42 @@ export default function App() {
     if (aiModel) writeStorage(GEMINI_MODEL_STORAGE, aiModel);
   }, [aiModel]);
 
+  // Simpan semua API key ke localStorage dan daftarkan provider saat berubah.
+  useEffect(() => {
+    try {
+      writeStorage("visor-ai.api-keys", JSON.stringify(apiKeys));
+    } catch {
+      /* abaikan */
+    }
+    registerAllProviders(apiKeys);
+    setProviderStatuses(getAvailableProviderIds().map(p => ({
+      ...p,
+      hasKey: !!apiKeys[p.id],
+    })));
+  }, [apiKeys]);
+
+  // Update routing mode di router.
+  useEffect(() => {
+    apiRouter.setMode(routingMode);
+  }, [routingMode]);
+
+  // Refresh status provider & kuota secara berkala.
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setProviderStatuses(getAvailableProviderIds().map(p => {
+        const status = quotaManager.getStatus(p.id);
+        return {
+          ...p,
+          hasKey: !!apiKeys[p.id],
+          isHealthy: status ? status.isEnabled && !status.isBlocked : false,
+          remaining: status ? status.remaining : 0,
+          limit: status ? status.limit : 0,
+        };
+      }));
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [apiKeys]);
+
   // Batalkan request yang masih berjalan saat komponen dilepas.
   useEffect(
     () => () => {
@@ -1100,9 +1119,11 @@ export default function App() {
       setAiError("Muat gambar terlebih dahulu sebelum memindai.");
       return;
     }
-    const key = apiKey.trim();
-    if (!key) {
-      setAiError("Masukkan Gemini API Key terlebih dahulu.");
+
+    // Periksa apakah minimal satu provider memiliki API key
+    const hasAnyKey = Object.values(apiKeys).some(k => k && k.trim());
+    if (!hasAnyKey) {
+      setAiError("Masukkan setidaknya satu API Key provider AI terlebih dahulu.");
       return;
     }
 
@@ -1117,130 +1138,47 @@ export default function App() {
     try {
       const { base64, width, height } = canvasToJpegBase64();
 
-      // Tentukan model terbaik: coba daftar model dari API (1 request, di-cache),
-      // lalu jatuh ke daftar cadangan bila gagal.
-      let tried = [];
-      let lastErr = null;
-      let modelQueue = [];
+      // Gunakan universal media analyzer dengan auto rotation across providers
+      const result = await universalMediaAnalyzer.analyzeImage(base64, {
+        model: selectedProvider || undefined,
+        maxTokens: 1024,
+        temperature: 0.2,
+      });
 
+      const aiResultData = {
+        text: result.text,
+        violation: result.violation,
+        model: result.model,
+        provider: result.provider,
+        at: new Date(),
+        size: `${width}×${height}`,
+        attempts: result.attempts,
+        mode: result.mode,
+      };
+      setAiResult(aiResultData);
+
+      // Run moderation decision engine
       try {
-        const discovered = await fetchBestModel(key, controller.signal);
-        if (discovered) modelQueue.push(discovered);
-      } catch (err) {
-        if (err?.name === "AbortError") throw err;
-        // Key bermasalah akan gagal juga untuk model apa pun — stop di sini
-        // supaya tidak menembak banyak model sia-sia.
-        if (err?.keyRejected) throw err;
-        lastErr = err;
+        const detectedObjects = extractDetectedObjects(result.text);
+        const moderationDecision = decideModeration({
+          aiText: result.text,
+          aiViolation: result.violation,
+          aiModel: result.model,
+          detectedObjects,
+          ocrText: "",
+          aiReasoning: result.text,
+        });
+        setModerationResult(moderationDecision);
+        setModerationHistory(prev => [...prev.slice(-9), moderationDecision]);
+      } catch (modErr) {
+        console.warn("Moderation engine error:", modErr);
       }
 
-      // Model yang pernah berhasil dipakai lagi (paling hemat request).
-      if (aiModel && !modelQueue.includes(aiModel)) modelQueue.push(aiModel);
-      for (const m of AI_MODEL_PRIORITY) {
-        if (!modelQueue.includes(m)) modelQueue.push(m);
-      }
-
-      let ok = false;
-      for (const model of modelQueue) {
-        if (tried.includes(model)) continue;
-        tried.push(model);
-
-        let res;
-        try {
-          res = await fetch(geminiEndpoint(model), {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-            signal: controller.signal,
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: "user",
-                  parts: [{ text: AI_PROMPT }, { inline_data: { mime_type: "image/jpeg", data: base64 } }],
-                },
-              ],
-              generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
-            }),
-          });
-        } catch (err) {
-          lastErr = err;
-          continue;
-        }
-
-        const payload = await res.json().catch(() => null);
-
-        if (!res.ok) {
-          const msg = payload?.error?.message || `Permintaan gagal (HTTP ${res.status}).`;
-          // Jika error menyebutkan model tidak tersedia / baru di-update,
-          // ambil model yang disarankan dari pesan dan masukkan ke antrian.
-          const suggested = extractRecommendedModel(msg);
-          if (suggested && !tried.includes(suggested) && !modelQueue.includes(suggested)) {
-            modelQueue.push(suggested);
-          }
-          if (res.status === 400 && /api key/i.test(msg)) {
-            lastErr = new Error("Gemini API Key tidak valid. Periksa kembali key Anda.");
-            break;
-          }
-          if (res.status === 401) {
-            lastErr = new Error("Gemini API Key ditolak (401). Periksa kembali key Anda.");
-            break;
-          }
-          if (res.status === 403) {
-            lastErr = new Error("Akses ditolak (403). Pastikan API Key aktif dan Gemini API sudah diaktifkan di Google AI Studio.");
-            break;
-          }
-          if (res.status === 429) {
-            lastErr = new Error("Kuota / rate limit Gemini tercapai (429). Tunggu sebentar lalu coba lagi.");
-            break;
-          }
-          lastErr = new Error(`${model}: ${msg}`);
-          continue;
-        }
-
-        const blockReason = payload?.promptFeedback?.blockReason;
-        const text = extractGeminiText(payload).trim();
-
-        if (!text) {
-          if (blockReason) {
-            lastErr = new Error(`Gambar ditolak oleh filter keamanan Gemini (${blockReason}).`);
-            break;
-          }
-          const finish = payload?.candidates?.[0]?.finishReason;
-          lastErr = new Error(`Gemini tidak mengembalikan teks${finish ? ` (finishReason: ${finish})` : ""}. Coba lagi atau gunakan gambar lain.`);
-          break;
-        }
-
-        if (model !== aiModel) setAiModel(model); // ingat model yang berhasil
-        ok = true;
-        const aiResultData = { text, violation: isViolationText(text), model, at: new Date(), size: `${width}×${height}` };
-        setAiResult(aiResultData);
-
-        // Run moderation decision engine
-        try {
-          const detectedObjects = extractDetectedObjects(text);
-          const moderationDecision = decideModeration({
-            aiText: text,
-            aiViolation: isViolationText(text),
-            aiModel: model,
-            detectedObjects,
-            ocrText: "",
-            aiReasoning: text,
-          });
-          setModerationResult(moderationDecision);
-          setModerationHistory(prev => [...prev.slice(-9), moderationDecision]);
-        } catch (modErr) {
-          console.warn("Moderation engine error:", modErr);
-        }
-
-        setAiResult(aiResultData);
-        break;
-      }
-
-      if (!ok) throw lastErr || new Error("Gagal memindai gambar dari semua model yang tersedia.");
     } catch (err) {
       if (err?.name === "AbortError") {
         setAiError("Permintaan dibatalkan atau melebihi batas waktu 60 detik.");
       } else if (err instanceof TypeError) {
-        setAiError("Tidak bisa menghubungi Gemini API. Periksa koneksi internet atau pemblokir (adblock/CORS).");
+        setAiError("Tidak bisa menghubungi API provider. Periksa koneksi internet atau pemblokir (adblock/CORS).");
       } else {
         setAiError(err?.message || "Gagal memindai gambar.");
       }
@@ -1249,7 +1187,7 @@ export default function App() {
       abortRef.current = null;
       setScanning(false);
     }
-  }, [imageReady, apiKey, aiModel, canvasToJpegBase64]);
+  }, [imageReady, apiKeys, selectedProvider, routingMode, canvasToJpegBase64]);
 
   /* ================================================================== */
   /* UI                                                                 */
@@ -1803,6 +1741,60 @@ export default function App() {
               <p className="mt-1 text-[10px] leading-snug text-slate-500">
                 Disimpan otomatis di <span className="text-slate-400">localStorage</span> browser ini. Key dikirim langsung dari browser ke Google — jangan pakai key produksi.
               </p>
+
+              {/* ============ Multi-Provider API Keys ============ */}
+              <details className="mt-2.5 rounded-lg border border-slate-800 bg-slate-900/30 overflow-hidden">
+                <summary className="flex items-center justify-between gap-2 px-2.5 py-1.5 cursor-pointer text-xs font-medium text-slate-400 hover:text-slate-200">
+                  <span>🔑 Provider API Keys Tambahan</span>
+                  <span className="text-slate-500">▼</span>
+                </summary>
+                <div className="px-2.5 pb-2 space-y-2">
+                  <label className="flex items-center gap-1.5 text-[10px] font-medium text-slate-400">
+                    Mode Routing
+                    <select
+                      value={routingMode}
+                      onChange={(e) => setRoutingMode(e.target.value)}
+                      className="ml-auto rounded bg-slate-950 border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-200 outline-none focus:border-cyan-500">
+                      <option value="auto">AUTO (Free)</option>
+                      <option value="fast">FAST</option>
+                      <option value="accuracy">ACCURACY</option>
+                      <option value="balanced">BALANCED</option>
+                    </select>
+                  </label>
+
+                  {providerStatuses.map((p) => (
+                    <div key={p.id} className="flex items-center gap-1.5">
+                      <input
+                        type="password"
+                        value={apiKeys[p.id] || ""}
+                        onChange={(e) => setApiKeys(prev => ({ ...prev, [p.id]: e.target.value }))}
+                        placeholder={`Key ${p.name}…`}
+                        disabled={!p.hasKey && routingMode === "auto"}
+                        className={`flex-1 rounded bg-slate-950 border border-slate-700 px-2 py-1 font-mono text-xs outline-none focus:border-cyan-500/20 ${!p.hasKey ? "text-slate-500 placeholder:text-slate-600" : "text-slate-200"}`} />
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${p.hasKey ? "bg-emerald-500/10 text-emerald-300 border border-emerald-500/20" : "bg-slate-800 text-slate-500 border border-slate-700"}`}>
+                        {p.hasKey ? "✓ tersimpan" : "kosong"}
+                      </span>
+                    </div>
+                  ))}
+
+                  <label className="flex items-center gap-1.5 text-[10px] font-medium text-slate-400">
+                    Provider Prioritas
+                    <select
+                      value={selectedProvider || ""}
+                      onChange={(e) => setSelectedProvider(e.target.value || null)}
+                      className="ml-auto rounded bg-slate-950 border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-200 outline-none focus:border-cyan-500">
+                      <option value="">Otomatis (rotate)</option>
+                      {providerStatuses.filter(p => p.hasKey).map(p => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <p className="text-[10px] leading-snug text-slate-500">
+                    API key hanya ada di browser, tidak dikirim ke server, tidak muncul di kode. Mode AUTO memutar provider yang tersedia saat kuota habis.
+                  </p>
+                </div>
+              </details>
 
               {/* Tombol scan */}
               <button
