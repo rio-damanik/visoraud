@@ -1,0 +1,104 @@
+Visor AI — Status Perbaikan
+==========================
+Diperbarui: 2026-11-28
+
+📋 STATUS SEKARANG
+------------------
+Semua ✅ Yang Sudah Berhasil/Dimplementasikan
+
+Fitur                                  Status    Keterangan
+------------------------------------   -------   --------------------------------------------
+Peta pusat (src/mappings.js)           ✅ Working  Semua keputusan jenis media / rute proxy / model AI
+                                                     dipusatkan di satu file
+Proxy Gambar Lokal (/__img)            ✅ Working  Access-Control-Allow-Origin: * saat development
+Proxy Video Range Request              ✅ Working  206 Partial Content + Accept-Ranges: bytes
+Proxy produksi (api/img.js)            ✅ Working  Streaming (bukan buffer) + timeout + retry
+Tombol Refresh ("Muat ulang media")    ✅ Working Reload gambar/video terakhir; file lokal di-recreate
+Tombol mode Auto / Gambar / Video      ✅ Working  Tiga tombol; aria-pressed ikut berubah
+mediaMode aktif                        ✅ Working  Mode Gambar/Video memaksa jenis media
+Input file menerima video              ✅ Working  accept="image/*,video/*"
+URL video terpotong saat dipaste       ✅ Fixed    maxLength 2048 + onPaste buang whitespace
+Kunci Gemini dari env var              ✅ Working  import.meta.env.VITE_GEMINI_API_KEY / localStorage
+Pemilihan model Gemini                 ✅ Working  1 request daftar model, bukan probe satu-satu
+Deteksi Pelanggaran AI                ✅ Working  Scan frame video/gambar dengan Gemini
+Auto-load                               ✅ Working  Debounce 700ms, 1x per URL (bukan tiap ketikan)
+Build produksi                         ✅ Successful  npm run build lolos
+Lint                                   ✅ Bersih   npm run lint tanpa warning
+
+❌ Yang Masih Perlu Dikerjakan
+Masalah                                Solusi
+-----------------------------------   --------------------------------------------
+Belum ada commit untuk perubahan ini  Commit & push ke GitHub (rio-damanik/visoraud)
+Belum ter-deploy ke Vercel             Push ke GitHub -> auto-deploy, atau klik Redeploy di
+                                       dashboard Vercel
+CORS server olaparty (produksi)        Sudah ditangani proxy chain; perlu verifikasi setelah redeploy
+
+🔧 Detail Perubahan
+-------------------
+1) src/mappings.js (BARU)
+   Peta pusat berisi 4 hal:
+   - EXT_KIND          : ekstensi -> image/video (menggantikan regex isVideoUrl/isDataLike)
+   - PROXY_ROUTES      : tabel rute proxy + urutan prioritas
+   - route cache       : "visor-ai.route-cache" di localStorage, per host
+   - model Gemini      : scoreModel() + pickBestModel() + cache daftar model 24 jam
+
+2) src/App.jsx
+   - fetchBestModel()        : 1 request GET /v1beta/models, cache 24 jam, bukan mencoba
+                              model satu per satu. Key yang ditolak (401/403) langsung
+                              dihentikan, bukan.fire 7 request.
+   - processRef             : slider terakhir dipakai untuk frame video
+   - lastLoadRef/lastLoadedKeyRef : dasar tombol Refresh + dedup auto-load
+   - resolveKind()          : hormati mediaMode
+   - Branch video loadSingle: baseDataRef di-reset (bug frame pertama kosong setelah
+                              load gambar), drawFrame retry sampai readyState >= 2,
+                              ontimeupdate mengisi videoMeta.currentTime (slider seek
+                              sebelumnya mati)
+   - Tombol "Periksa API Key" (1 request ringan)
+
+3) api/img.js
+   - Streaming chunk-by-chunk untuk video / Range / file > 4MB (sebelumnya buffer
+     penuh di memori -> kena limit 4.5MB Vercel)
+   - Timeout 20s (AbortController) + retry sekali dengan header Referer/Origin
+   - Header CORS + Accept-Ranges + Cache-Control
+
+4) vite.config.js
+   - Hapus param `err` yang tidak terpakai (lint)
+
+💰 Penghematan Request
+----------------------
+- Model Gemini : dari ~7 request percobaan per scan  ->  1 request daftar model
+                 (di-cache 24 jam, jadi scan berikutnya 0 request)
+- Proxy        : rute yang pernah berhasil per host di-cache
+                 Load pertama  : 2 request (langsung + proxy)
+                 Load berikutnya: 1 request (proxy saja, URL langsung dilewati)
+- Auto-load    : debounce 700ms, satu load per URL (bukan per ketikan)
+- Key ditolak  : 1 request mendeteksi, lalu berhenti
+
+🧪 Hasil QA Browser (headless Chromium, dev server)
+---------------------------------------------------
+- Load gambar           : canvas 200x120, pixel benar
+- Gamma 1 -> 3          : 128 -> 203  ✅
+- Brightness            : 203 -> 255  ✅
+- Invert                : 255 -> 0    ✅
+- Reset                 : -> 128      ✅
+- Tombol Refresh        : aktif, canvas dipertahankan ✅
+- Video frame pertama   : canvas 320x240, pixel [194,34,35,255] ✅
+- Playback              : frame berubah, currentTime bertambah ✅
+- Seek / Pause          : berfungsi ✅
+- Slider pada video     : [33,50,195,255] -> [231,255,255,255] ✅
+- Mute toggle           : berfungsi ✅
+- Tombol mode           : Auto -> aria-pressed false, Video -> true ✅
+- Paste URL ber-whitespace: dibersihkan ✅
+- Route cache           : load kedua = 1 request ✅
+- Console error         : 0 ✅
+- Request gagal         : 0 ✅
+
+🚀 Langkah Selanjutnya
+----------------------
+1. Commit & push perubahan ke GitHub (rio-damanik/visoraud)
+2. Tunggu auto-deploy Vercel, lalu cek https://visoraud.vercel.app
+3. Verifikasi di produksi: proxy chain, tombol Refresh, mode Video, Scan AI
+
+Catatan:
+- API key tidak pernah di-hardcode; dibaca dari VITE_GEMINI_API_KEY atau localStorage.
+- VITE_GEMINI_API_KEY harus ada di Vercel Settings -> Environment Variables.

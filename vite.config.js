@@ -92,7 +92,7 @@ function imageProxyPlugin() {
             }
             res.write(value)
             pump()
-          }).catch((err) => {
+          }).catch(() => {
             res.end()
           })
         }

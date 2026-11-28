@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  buildSources,
+  kindFromUrl,
+  pickBestModel,
+  readModelListCache,
+  rememberRoute,
+  writeModelListCache,
+  AI_MODEL_FALLBACK,
+  GEMINI_MODELS_URL,
+} from "./mappings";
+import {
   Eye,
   EyeOff,
   Link2,
@@ -37,10 +47,6 @@ import {
 /* KONSTANTA                                                          */
 /* ================================================================== */
 
-const CORS_PREFIX = "https://corsproxy.io/?url=";
-const LOCAL_PROXY_PATH = "/__img"; // proxy saat dev/preview (vite.config.js)
-const API_PROXY_PATH = "/api/img"; // proxy serverless saat deploy (Vercel)
-
 const DEFAULTS = {
   brightness: 100, // 0 - 1000 (%)
   contrast: 100, // 0 - 1000 (%)
@@ -52,6 +58,7 @@ const DEFAULTS = {
 const MAX_FILE_SIZE = 25 * 1024 * 1024; // maks. gambar 25 MB
 const MAX_VIDEO_SIZE = 100 * 1024 * 1024; // maks. video 100 MB
 const LOAD_TIMEOUT = 25000; // ms
+const AUTO_LOAD_DEBOUNCE = 700; // ms — jeda sebelum muat otomatis (hemat request)
 const GAMMA_LUT_STEPS = 100; // kuantisasi gamma -> cache LUT
 const VIDEO_MAX_SIDE = 1280; // resolusi maksimum pemrosesan frame video (performance)
 
@@ -65,16 +72,39 @@ const AI_TIMEOUT = 60000; // ms
 /** Kunci default dikosongkan agar tidak disimpan dalam kode (security).
  * Pengguna memasukkan kunci sendiri di UI dan disimpan di localStorage browser. */
 
-/** Model yang dicoba berurutan saat scan AI. Model lama (gemini-2.5-flash)
- * sudah tidak tersedia untuk pengguna baru, jadi model baru dicoba dulu. */
-const AI_MODEL_PRIORITY = [
-  "gemini-3.5-flash-lite",
-  "gemini-flash-lite-latest",
-  "gemini-3.5-flash",
-  "gemini-3.6-flash",
-  "gemini-3.8-flash",
-  "gemini-flash-latest",
-];
+/** Model cadangan dipakai hanya bila daftar model dari API tidak bisa diambil. */
+const AI_MODEL_PRIORITY = AI_MODEL_FALLBACK;
+
+/**
+ * Ambil daftar model yang tersedia untuk kunci ini (1 request), lalu petakan
+ * ke model terbaik. Hasilnya di-cache 24 jam supaya scan berikutnya tidak
+ * perlu mencoba model satu per satu (hemat request).
+ */
+async function fetchBestModel(key, signal) {
+  const cached = readModelListCache();
+  if (cached) {
+    const best = pickBestModel(cached);
+    if (best) return best;
+  }
+
+  const res = await fetch(`${GEMINI_MODELS_URL}?pageSize=200`, {
+    headers: { "x-goog-api-key": key },
+    signal,
+  });
+  if (!res.ok) {
+    const err = new Error(`Gagal mengambil daftar model (HTTP ${res.status}).`);
+    // 400/401/403 = masalah key, bukan masalah model.
+    if (res.status === 400 || res.status === 401 || res.status === 403) err.keyRejected = true;
+    throw err;
+  }
+  const data = await res.json();
+  const models = Array.isArray(data?.models) ? data.models : [];
+  if (models.length) writeModelListCache(models);
+
+  const best = pickBestModel(models);
+  if (!best) throw new Error("Tidak ada model Gemini yang cocok ditemukan.");
+  return best;
+}
 
 function geminiEndpoint(model) {
   return `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
@@ -117,30 +147,8 @@ function getGammaLUT(gamma) {
 const isHttpUrl = (v) => /^https?:\/\/\S+$/i.test(v.trim());
 const isImageFile = (f) => !!f && (f.type?.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(f.name || ""));
 
-const isDataLike = (v) => /^(data|blob):/i.test(v || "");
 const isVideoFile = (f) => !!f && (f.type?.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(f.name || ""));
 const isMediaFile = (f) => isImageFile(f) || isVideoFile(f);
-const isVideoUrl = (v) => /\.(mp4|webm|mov|m4v|ogv|ogg|mkv)/i.test((v || "").trim()) || /^video\//i.test(v || "");
-
-/** Daftar sumber yang dicoba berurutan untuk memuat satu URL.
- * data/blob URL dilewati langsung; https URL dicoba langsung dulu,
- * baru melalui proxy lokal (dev), serverless proxy (Vercel), dan layanan publik.
- * kind = "image" atau "video" (weserv hanya untuk gambar). */
-function buildSources(raw, { forceProxy, kind = "image" } = {}) {
-  if (isDataLike(raw)) return [{ url: raw, via: "lokal" }];
-  const encoded = encodeURIComponent(raw);
-  const sources = [];
-  if (!forceProxy) sources.push({ url: raw, via: "langsung" });
-  sources.push(
-    { url: `${LOCAL_PROXY_PATH}?url=${encoded}`, via: "proxy lokal (dev server)" },
-    { url: `${API_PROXY_PATH}?url=${encoded}`, via: "proxy serverless" },
-    { url: `${CORS_PREFIX}${encoded}`, via: "corsproxy.io" },
-    { url: `https://api.allorigins.win/raw?url=${encoded}`, via: "allorigins" },
-    { url: `https://api.codetabs.com/v1/proxy?quest=${encoded}`, via: "codetabs" }
-  );
-  if (kind === "image") sources.push({ url: `https://images.weserv.nl/?url=${raw.replace(/^https?:\/\//i, "")}`, via: "images.weserv.nl" });
-  return sources;
-}
 
 const readStorage = (key) => {
   try {
@@ -270,11 +278,14 @@ export default function App() {
   const canvasRef = useRef(null);
   const fileInputRef = useRef(null);
   const lastLoadedUrlRef = useRef(null);
+  const lastLoadedKeyRef = useRef(null); // "<url>|<mediaMode>" yang terakhir dimuat
+  const lastLoadRef = useRef(null); // sumber terakhir yang berhasil dimuat (untuk Refresh)
   const videoRef = useRef(null);
   const videoLoopRef = useRef(0);
   const videoUrlRef = useRef(null);
 
   const baseDataRef = useRef(null); // ImageData asli (belum diolah)
+  const processRef = useRef(null); //.processPixels terbaru (untuk loop video)
   const rafRef = useRef(0);
   const noticeTimerRef = useRef(0);
 
@@ -301,6 +312,7 @@ export default function App() {
   const [keyLocked, setKeyLocked] = useState(true); // kunci terkunci otomatis saat ada kunci
   const [aiModel, setAiModel] = useState(() => readStorage(GEMINI_MODEL_STORAGE) || AI_MODEL_PRIORITY[0]);
   const [scanning, setScanning] = useState(false);
+  const [checkingKey, setCheckingKey] = useState(false);
   const [aiResult, setAiResult] = useState(null); // { text, violation, model, at }
   const [aiError, setAiError] = useState("");
   const abortRef = useRef(null);
@@ -377,6 +389,12 @@ export default function App() {
     [brightness, contrast, gamma, invert, compare],
   );
 
+  // Simpan processPixels terbaru supaya loop render frame video memakai
+  // nilai slider terkini tanpa membuat ulang callback loadSingle.
+  useEffect(() => {
+    processRef.current = processPixels;
+  }, [processPixels]);
+
   /* ---------------- render (throttle rAF) ---------------- */
 
   const render = useCallback(() => {
@@ -415,8 +433,20 @@ export default function App() {
           return;
         }
 
+        // Buang data lama: kalau tidak, render() akan mengubah ukuran canvas
+        // kembali ke dimensi media sebelumnya (mis. gambar -> video).
+        baseDataRef.current = null;
+
         cancelAnimationFrame(videoLoopRef.current);
         video.pause();
+        // Lepaskan handler lama sebelum mengganti src, supaya error dari
+        // video sebelumnya tidak salah ditolak sebagai kegagalan load baru.
+        video.onerror = null;
+        video.onloadedmetadata = null;
+        video.onseeked = null;
+        video.onplay = null;
+        video.onpause = null;
+        video.ontimeupdate = null;
         video.removeAttribute("src");
         video.load();
 
@@ -478,45 +508,92 @@ export default function App() {
           video.crossOrigin = "anonymous";
           video.playsInline = true;
           video.muted = true;
-          video.preload = "metadata";
+          video.preload = "auto";
           video.style.display = "none";
 
-          let metaLoaded = false;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          let drawW = 0;
+          let drawH = 0;
+
+          const drawFrame = () => {
+            if (!drawW || !drawH) return;
+
+            // Frame belum siap (readyState < 2): coba lagi di frame berikutnya.
+            if (video.readyState < 2) {
+              if (!video.ended) {
+                videoLoopRef.current = requestAnimationFrame(drawFrame);
+              }
+              return;
+            }
+
+            ctx.drawImage(video, 0, 0, drawW, drawH);
+            try {
+              const frame = ctx.getImageData(0, 0, drawW, drawH);
+              baseDataRef.current = frame;
+              // Terapkan brightness/contrast/gamma/invert ke frame ini.
+              processRef.current?.(canvas, frame);
+            } catch {
+              /* frame belum siap (crossOrigin) */
+            }
+
+            if (!video.paused && !video.ended) {
+              videoLoopRef.current = requestAnimationFrame(drawFrame);
+            }
+          };
 
           const onLoadedMetadata = () => {
             if (settled) return;
             const { videoWidth, videoHeight, duration } = video;
             if (!videoWidth || !videoHeight) return;
-            metaLoaded = true;
 
             const longest = Math.max(videoWidth, videoHeight);
             const scale = longest > VIDEO_MAX_SIDE ? VIDEO_MAX_SIDE / longest : 1;
-            const drawW = Math.round(videoWidth * scale);
-            const drawH = Math.round(videoHeight * scale);
+            drawW = Math.round(videoWidth * scale);
+            drawH = Math.round(videoHeight * scale);
 
             canvas.width = drawW;
             canvas.height = drawH;
 
-            const ctx = canvas.getContext("2d", { willReadFrequently: true });
-            const drawFrame = () => {
-              if (settled || video.paused && !metaLoaded) return;
-              ctx.drawImage(video, 0, 0, drawW, drawH);
-              try {
-                baseDataRef.current = ctx.getImageData(0, 0, drawW, drawH);
-              } catch {}
-              if (!settled && !video.paused) {
-                videoLoopRef.current = requestAnimationFrame(drawFrame);
-              }
-            };
-
             video.onseeked = drawFrame;
-            video.onplay = () => { videoLoopRef.current = requestAnimationFrame(drawFrame); };
-            video.onpause = () => { cancelAnimationFrame(videoLoopRef.current); };
+            video.onplay = () => {
+              setVideoMeta((p) => ({ ...p, playing: true }));
+              cancelAnimationFrame(videoLoopRef.current);
+              videoLoopRef.current = requestAnimationFrame(drawFrame);
+            };
+            video.onpause = () => {
+              setVideoMeta((p) => ({ ...p, playing: false }));
+              cancelAnimationFrame(videoLoopRef.current);
+              drawFrame(); // gambar frame terakhir saat dijeda
+            };
+            video.onended = () => {
+              setVideoMeta((p) => ({ ...p, playing: false }));
+              cancelAnimationFrame(videoLoopRef.current);
+            };
+            video.ontimeupdate = () => {
+              setVideoMeta((p) =>
+                p.currentTime === video.currentTime && p.duration === video.duration
+                  ? p
+                  : { ...p, currentTime: video.currentTime, duration: video.duration || p.duration },
+              );
+            };
             video.onloadedmetadata = null;
 
-            video.currentTime = 0;
+            try {
+              video.currentTime = 0;
+            } catch {
+              /* some streams disallow seek */
+            }
 
-            setVideoMeta({ duration: duration || 0, currentTime: 0, playing: false, muted: true, width: drawW, height: drawH });
+            setVideoMeta({
+              duration: duration || 0,
+              currentTime: 0,
+              playing: false,
+              muted: true,
+              width: drawW,
+              height: drawH,
+            });
+
+            drawFrame(); // frame pertama
 
             cleanup();
             settled = true;
@@ -532,6 +609,7 @@ export default function App() {
 
           video.onloadedmetadata = onLoadedMetadata;
           video.src = src;
+          video.load();
         }
       }),
     [],
@@ -539,9 +617,9 @@ export default function App() {
 
   /** Coba sumber demi sumber sampai sukses. Mengembalikan { via, url } dari sumber yang berhasil. */
   const loadFromSource = useCallback(
-    async (src, label, { forceProxy, kind = "image" } = {}) => {
+    async (src, label, { useProxy = true, kind = "image" } = {}) => {
       if (!src) throw new Error("Sumber media kosong.");
-      const sources = buildSources(src, { forceProxy, kind });
+      const sources = buildSources(src, { useProxy, kind });
       let lastReason = "";
 
       for (const s of sources) {
@@ -550,7 +628,10 @@ export default function App() {
           setImageInfo({ name: label, width: hasil.width, height: hasil.height, src: s.url, kind });
           setMediaKind(kind);
           setImageReady(true);
-          return { via: s.via, url: s.url, kind };
+          // Ingat rute yang berhasil supaya load berikutnya untuk host yang
+          // sama cukup satu request (tidak mencoba semua proxy lagi).
+          if (s.id !== "direct" && s.id !== "data") rememberRoute(src, s.id);
+          return { via: s.label, url: s.url, kind };
         } catch (err) {
           lastReason = err?.message || String(err);
         }
@@ -565,29 +646,43 @@ export default function App() {
     [loadSingle],
   );
 
+  /**
+   * Tentukan jenis media sesuai mode yang dipilih.
+   * mode "auto" -> tebak dari URL; "image"/"video" -> paksa.
+   */
+  const resolveKind = useCallback(
+    (src) => {
+      if (mediaMode === "image") return "image";
+      if (mediaMode === "video") return "video";
+      return kindFromUrl(src);
+    },
+    [mediaMode],
+  );
+
   const runLoad = useCallback(
-    async (src, label, okMessage, { proxy = false } = {}) => {
+    async (src, label, okMessage, { useProxy = true, kind: kindOverride, file = null } = {}) => {
       setIsLoading(true);
       setError("");
       setNotice("");
       setImageReady(false);
       try {
-        let kind = isVideoUrl(src) ? "video" : "image";
-        if (mediaMode === "image") kind = "image";
-        else if (mediaMode === "video") kind = "video";
-        const via = await loadFromSource(src, label, { forceProxy: proxy, kind });
+        const kind = kindOverride || resolveKind(src);
+        const via = await loadFromSource(src, label, { useProxy, kind });
         setZoom(DEFAULTS.zoom);
+        lastLoadRef.current = { src, label, kind, file };
         if (okMessage) flashNotice(`${okMessage} (lewat ${via.via})`.trim());
+        return via;
       } catch (err) {
         baseDataRef.current = null;
         setImageInfo(null);
         setMediaKind("image");
         setError(err?.message || "Terjadi kesalahan saat memuat media.");
+        return null;
       } finally {
         setIsLoading(false);
       }
     },
-    [loadFromSource, flashNotice],
+    [loadFromSource, flashNotice, resolveKind],
   );
 
   /* ---------------- input: URL ---------------- */
@@ -604,11 +699,14 @@ export default function App() {
         setError("URL tidak valid. Gunakan format http:// atau https://.");
         return;
       }
-      const label = mediaMode === "video" ? (raw.split("/").pop()?.split("?")[0] || "video-url") : (raw.split("/").pop()?.split("?")[0] || "gambar-url");
-      const okMsg = mediaMode === "video" ? "Video berhasil dimuat." : "Gambar berhasil dimuat.";
-      runLoad(raw, label, okMsg, { proxy: useProxy });
+      const kind = resolveKind(raw);
+      const label = raw.split("/").pop()?.split("?")[0] || (kind === "video" ? "video-url" : "gambar-url");
+      const okMsg = kind === "video" ? "Video berhasil dimuat." : "Gambar berhasil dimuat.";
+      lastLoadedUrlRef.current = raw;
+      lastLoadedKeyRef.current = `${raw}|${mediaMode}`;
+      runLoad(raw, label, okMsg, { useProxy });
     },
-    [urlInput, useProxy, runLoad, mediaMode],
+    [urlInput, useProxy, runLoad, resolveKind, mediaMode],
   );
 
   /* ---------------- muat otomatis (mode Auto) ---------------- */
@@ -616,12 +714,25 @@ export default function App() {
     if (loadMode !== "auto") return;
     const raw = urlInput.trim();
     if (!raw || !isHttpUrl(raw)) return;
-    if (raw === lastLoadedUrlRef.current) return; // hindari reload ulang URL sama
-    lastLoadedUrlRef.current = raw;
-    const label = mediaMode === "video" ? (raw.split("/").pop()?.split("?")[0] || "video-url") : (raw.split("/").pop()?.split("?")[0] || "gambar-url");
-    const okMsg = mediaMode === "video" ? "Video dimuat otomatis (mode Auto)." : "Gambar dimuat otomatis (mode Auto).";
-    runLoad(raw, label, okMsg, { proxy: useProxy });
-  }, [loadMode, urlInput, useProxy, runLoad, mediaMode]);
+
+    // Kunci memuat = URL + mode media. Ganti mode -> muat ulang yang sama.
+    const key = `${raw}|${mediaMode}`;
+    if (key === lastLoadedKeyRef.current) return; // hindari reload ulang
+
+    // Debounce: jangan request setiap ketikan. Tunggu user berhenti mengetik
+    // sebentar, lalu muat satu kali.
+    const timer = window.setTimeout(() => {
+      if (lastLoadedKeyRef.current === key) return;
+      lastLoadedKeyRef.current = key;
+      lastLoadedUrlRef.current = raw;
+      const kind = resolveKind(raw);
+      const label = raw.split("/").pop()?.split("?")[0] || (kind === "video" ? "video-url" : "gambar-url");
+      const okMsg = kind === "video" ? "Video dimuat otomatis (mode Auto)." : "Gambar dimuat otomatis (mode Auto).";
+      runLoad(raw, label, okMsg, { useProxy });
+    }, AUTO_LOAD_DEBOUNCE);
+
+    return () => window.clearTimeout(timer);
+  }, [loadMode, urlInput, useProxy, runLoad, resolveKind, mediaMode]);
 
   /* ---------------- input: file lokal ---------------- */
 
@@ -642,7 +753,8 @@ export default function App() {
         return;
       }
       const objectUrl = URL.createObjectURL(file);
-      runLoad(objectUrl, file.name || "media-lokal", "File lokal dimuat.").finally(() => {
+      const kind = isVideoFile(file) ? "video" : "image";
+      runLoad(objectUrl, file.name || "media-lokal", "File lokal dimuat.", { kind, file }).finally(() => {
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
       });
     },
@@ -657,13 +769,35 @@ export default function App() {
     [handleFile],
   );
 
+  /* ---------------- muat ulang media terakhir ---------------- */
+
+  const handleRefresh = useCallback(() => {
+    const last = lastLoadRef.current;
+    if (!last) {
+      flashNotice("Belum ada media untuk dimuat ulang.");
+      return;
+    }
+    // File lokal di-revoke object URL-nya, jadi buat ulang dari File asli.
+    if (last.file) {
+      const objectUrl = URL.createObjectURL(last.file);
+      runLoad(objectUrl, last.label, "Media dimuat ulang.", {
+        kind: last.kind,
+        file: last.file,
+      }).finally(() => {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+      });
+      return;
+    }
+    runLoad(last.src, last.label, "Media dimuat ulang.", { kind: last.kind, useProxy });
+  }, [runLoad, flashNotice, useProxy]);
+
   /* ---------------- input: paste (Ctrl+V) ---------------- */
 
   const loadBlob = useCallback(
     (blob, name) => {
       const reader = new FileReader();
       const kind = blob.type.startsWith("video/") ? "video" : "image";
-      reader.onload = () => runLoad(reader.result, name, `${kind === "video" ? "Video" : "Gambar"} dari clipboard dimuat.`, { proxy: false });
+      reader.onload = () => runLoad(reader.result, name, `${kind === "video" ? "Video" : "Gambar"} dari clipboard dimuat.`, { useProxy: false, kind });
       reader.onerror = () => setError("Gagal membaca media dari clipboard.");
       reader.readAsDataURL(blob);
     },
@@ -796,6 +930,30 @@ export default function App() {
     return { base64, width: source.width, height: source.height };
   }, []);
 
+  /** Periksa kunci API dengan 1 request ringan (daftar model). */
+  const checkKey = useCallback(async () => {
+    const key = apiKey.trim();
+    if (!key) {
+      setAiError("Masukkan Gemini API Key terlebih dahulu.");
+      return;
+    }
+    setCheckingKey(true);
+    setAiError("");
+    try {
+      const model = await fetchBestModel(key);
+      setAiModel((m) => m || model);
+      flashNotice(`Key valid. Model aktif: ${model}.`);
+    } catch (err) {
+      setAiError(
+        err?.message
+          ? `Key tidak bisa dipakai: ${err.message}`
+          : "Gagal memeriksa API Key. Periksa koneksi internet Anda.",
+      );
+    } finally {
+      setCheckingKey(false);
+    }
+  }, [apiKey, flashNotice]);
+
   const scanViolations = useCallback(async () => {
     if (!imageReady) {
       setAiError("Muat gambar terlebih dahulu sebelum memindai.");
@@ -818,11 +976,28 @@ export default function App() {
     try {
       const { base64, width, height } = canvasToJpegBase64();
 
-      // Coba model satu per satu sampai sukses. Jika Gemini menolak model
-      // yang dipakai, ambil model rekomendasi dari pesan error dan coba lagi.
+      // Tentukan model terbaik: coba daftar model dari API (1 request, di-cache),
+      // lalu jatuh ke daftar cadangan bila gagal.
       let tried = [];
       let lastErr = null;
-      let modelQueue = [aiModel, ...AI_MODEL_PRIORITY.filter((m) => m !== aiModel)];
+      let modelQueue = [];
+
+      try {
+        const discovered = await fetchBestModel(key, controller.signal);
+        if (discovered) modelQueue.push(discovered);
+      } catch (err) {
+        if (err?.name === "AbortError") throw err;
+        // Key bermasalah akan gagal juga untuk model apa pun — stop di sini
+        // supaya tidak menembak banyak model sia-sia.
+        if (err?.keyRejected) throw err;
+        lastErr = err;
+      }
+
+      // Model yang pernah berhasil dipakai lagi (paling hemat request).
+      if (aiModel && !modelQueue.includes(aiModel)) modelQueue.push(aiModel);
+      for (const m of AI_MODEL_PRIORITY) {
+        if (!modelQueue.includes(m)) modelQueue.push(m);
+      }
 
       let ok = false;
       for (const model of modelQueue) {
@@ -862,6 +1037,10 @@ export default function App() {
           }
           if (res.status === 400 && /api key/i.test(msg)) {
             lastErr = new Error("Gemini API Key tidak valid. Periksa kembali key Anda.");
+            break;
+          }
+          if (res.status === 401) {
+            lastErr = new Error("Gemini API Key ditolak (401). Periksa kembali key Anda.");
             break;
           }
           if (res.status === 403) {
@@ -939,13 +1118,25 @@ export default function App() {
             </div>
           </div>
 
-          {/* Mode pemilih media: Gambar / Video */}
+          {/* Mode pemilih media: Auto / Gambar / Video */}
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setMediaMode("auto")}
+              className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                mediaMode === "auto"
+                  ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300"
+                  : "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-cyan-300"
+              }`}
+              aria-pressed={mediaMode === "auto"}
+              title="Tebak jenis media dari ekstensi URL">
+              Auto
+            </button>
             <button
               type="button"
               onClick={() => setMediaMode("image")}
               className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                mediaMode === "auto" || mediaMode === "image"
+                mediaMode === "image"
                   ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300"
                   : "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-cyan-300"
               }`}
@@ -1026,6 +1217,16 @@ export default function App() {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  onClick={handleRefresh}
+                  disabled={isLoading || !imageInfo}
+                  className="rounded-md border border-slate-700 bg-slate-900 p-1.5 text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-30"
+                  aria-label="Muat ulang media"
+                  title="Muat ulang media terakhir">
+                  <RotateCcw className="h-4 w-4" />
+                </button>
+                <span className="mx-1 h-5 w-px bg-slate-800" />
+                <button
+                  type="button"
                   onClick={() => setZoom((z) => clamp(z - 25, 50, 400))}
                   disabled={!imageReady}
                   className="rounded-md border border-slate-700 bg-slate-900 p-1.5 text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-30"
@@ -1085,8 +1286,8 @@ export default function App() {
                     <input
                       type="range"
                       min="0"
-                      max={videoMeta.duration || 1}
-                      value={videoMeta.currentTime}
+                      max={Number.isFinite(videoMeta.duration) && videoMeta.duration > 0 ? videoMeta.duration : 1}
+                      value={Math.min(videoMeta.currentTime, Number.isFinite(videoMeta.duration) ? videoMeta.duration : 0)}
                       step="0.1"
                       disabled={!imageReady || mediaKind !== "video"}
                       onChange={(e) => {
@@ -1184,11 +1385,23 @@ export default function App() {
                     type="text"
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
+                    onPaste={(e) => {
+                      // Hilangkan baris baru / spasi dari teks yang ditempel agar
+                      // URL panjang tidak terpotong atau jadi tidak valid.
+                      const text = e.clipboardData?.getData("text") || "";
+                      if (!text) return;
+                      e.preventDefault();
+                      const clean = text.replace(/\s+/g, "").trim();
+                      setUrlInput(clean);
+                      setError("");
+                    }}
                     placeholder="https://contoh.com/foto-gelap.jpg"
                     spellCheck={false}
+                    autoComplete="off"
+                    maxLength={2048}
                     className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20"
                   />
-                  <button type="submit" disabled={isLoading} className="rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-900 transition hover:bg-white disabled:opacity-50">
+                  <button type="submit" disabled={isLoading || !urlInput.trim()} className="rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-900 transition hover:bg-white disabled:opacity-50">
                     {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Muat"}
                   </button>
                 </div>
@@ -1197,7 +1410,7 @@ export default function App() {
                   checked={useProxy}
                   onChange={setUseProxy}
                   label="Proxy otomatis"
-                  hint="Saat aktif, gambar yang diblokir CORS oleh server asli dimuat lewat proxy (dev server / corsproxy.io / allorigins / images.weserv.nl) agar pikselnya bisa dibaca & diedit di canvas."
+                  hint="Saat aktif, URL yang diblokir CORS dimuat lewat serverless proxy (Vercel) atau layanan cadangan agar pikselnya bisa dibaca & diedit di canvas. Rute yang berhasil disimpan per host supaya load berikutnya tidak mengulang request yang gagal."
                 />
 
                 {/* Mode muat: Auto (otomatis saat URL diubah) atau Manual (tombol Muat) */}
@@ -1250,7 +1463,7 @@ export default function App() {
                 atau tekan <kbd className="rounded border border-slate-700 bg-slate-800 px-1 font-mono text-[10px]">Ctrl</kbd> + <kbd className="rounded border border-slate-700 bg-slate-800 px-1 font-mono text-[10px]">V</kbd>
               </p>
 
-              <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileInput} className="hidden" />
+              <input ref={fileInputRef} type="file" accept="image/*,video/*" onChange={handleFileInput} className="hidden" />
             </div>
 
             {/* Slider */}
@@ -1362,6 +1575,15 @@ export default function App() {
                   </button>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={checkKey}
+                disabled={checkingKey || !apiKey.trim()}
+                className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-40">
+                {checkingKey ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3" />}
+                Periksa API Key
+              </button>
               <p className="mt-1 text-[10px] leading-snug text-slate-500">
                 Disimpan otomatis di <span className="text-slate-400">localStorage</span> browser ini. Key dikirim langsung dari browser ke Google — jangan pakai key produksi.
               </p>
