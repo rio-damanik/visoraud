@@ -289,6 +289,7 @@ export default function App() {
   const [urlInput, setUrlInput] = useState("");
   const [useProxy, setUseProxy] = useState(true);
   const [loadMode, setLoadMode] = useState("auto");
+  const [mediaMode, setMediaMode] = useState("auto"); // "auto" | "image" | "video"
   const [compare, setCompare] = useState(false); // tahan untuk lihat asli
   const [dragOver, setDragOver] = useState(false);
   const [pasting, setPasting] = useState(false);
@@ -571,7 +572,9 @@ export default function App() {
       setNotice("");
       setImageReady(false);
       try {
-        const kind = isVideoUrl(src) ? "video" : "image";
+        let kind = isVideoUrl(src) ? "video" : "image";
+        if (mediaMode === "image") kind = "image";
+        else if (mediaMode === "video") kind = "video";
         const via = await loadFromSource(src, label, { forceProxy: proxy, kind });
         setZoom(DEFAULTS.zoom);
         if (okMessage) flashNotice(`${okMessage} (lewat ${via.via})`.trim());
@@ -601,9 +604,11 @@ export default function App() {
         setError("URL tidak valid. Gunakan format http:// atau https://.");
         return;
       }
-      runLoad(raw, raw.split("/").pop()?.split("?")[0] || "gambar-url", "Gambar berhasil dimuat.", { proxy: useProxy });
+      const label = mediaMode === "video" ? (raw.split("/").pop()?.split("?")[0] || "video-url") : (raw.split("/").pop()?.split("?")[0] || "gambar-url");
+      const okMsg = mediaMode === "video" ? "Video berhasil dimuat." : "Gambar berhasil dimuat.";
+      runLoad(raw, label, okMsg, { proxy: useProxy });
     },
-    [urlInput, useProxy, runLoad],
+    [urlInput, useProxy, runLoad, mediaMode],
   );
 
   /* ---------------- muat otomatis (mode Auto) ---------------- */
@@ -613,8 +618,10 @@ export default function App() {
     if (!raw || !isHttpUrl(raw)) return;
     if (raw === lastLoadedUrlRef.current) return; // hindari reload ulang URL sama
     lastLoadedUrlRef.current = raw;
-    runLoad(raw, raw.split("/").pop()?.split("?")[0] || "gambar-url", "Gambar dimuat otomatis (mode Auto).", { proxy: useProxy });
-  }, [loadMode, urlInput, useProxy, runLoad]);
+    const label = mediaMode === "video" ? (raw.split("/").pop()?.split("?")[0] || "video-url") : (raw.split("/").pop()?.split("?")[0] || "gambar-url");
+    const okMsg = mediaMode === "video" ? "Video dimuat otomatis (mode Auto)." : "Gambar dimuat otomatis (mode Auto).";
+    runLoad(raw, label, okMsg, { proxy: useProxy });
+  }, [loadMode, urlInput, useProxy, runLoad, mediaMode]);
 
   /* ---------------- input: file lokal ---------------- */
 
@@ -930,6 +937,34 @@ export default function App() {
               </h1>
               <p className="text-xs text-slate-400">Alat audit foto gelap — bongkar detail di area bayangan ekstrem.</p>
             </div>
+          </div>
+
+          {/* Mode pemilih media: Gambar / Video */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setMediaMode("image")}
+              className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                mediaMode === "auto" || mediaMode === "image"
+                  ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300"
+                  : "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-cyan-300"
+              }`}
+              aria-pressed={mediaMode === "image"}>
+              <Image className="h-3.5 w-3.5" />
+              Gambar
+            </button>
+            <button
+              type="button"
+              onClick={() => setMediaMode("video")}
+              className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                mediaMode === "video"
+                  ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300"
+                  : "border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-cyan-300"
+              }`}
+              aria-pressed={mediaMode === "video"}>
+              <Play className="h-3.5 w-3.5" />
+              Video
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
