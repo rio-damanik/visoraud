@@ -293,6 +293,7 @@ export default function App() {
 
   const baseDataRef = useRef(null); // ImageData asli (belum diolah)
   const processRef = useRef(null); //.processPixels terbaru (untuk loop video)
+  const videoDrawRef = useRef(null); // fungsi drawFrame terbaru (untuk re-render video saat slider berubah)
   const rafRef = useRef(0);
   const noticeTimerRef = useRef(0);
 
@@ -421,6 +422,20 @@ export default function App() {
     processRef.current = processPixels;
   }, [processPixels]);
 
+  // Re-render video frame saat slider manipulasi ekstrem berubah
+  // dan media adalah video (agar filter diterapkan secara real-time).
+  useEffect(() => {
+    if (mediaKind !== "video" || !imageReady) return;
+    const v = videoRef.current;
+    if (!v) return;
+    // Jika video sedang memutar, loop drawFrame akan ambil processRef.current otomatis.
+    if (!v.paused && !v.ended) return;
+    // Jika video dijeda, panggil drawFrame manual untuk menerapkan filter baru.
+    if (typeof videoDrawRef.current === "function") {
+      videoDrawRef.current();
+    }
+  }, [brightness, contrast, gamma, invert, mediaKind, imageReady]);
+
   /* ---------------- render (throttle rAF) ---------------- */
 
   const render = useCallback(() => {
@@ -535,6 +550,7 @@ export default function App() {
           video.muted = false;
           video.preload = "auto";
           video.style.display = "none";
+          video.crossOrigin = "anonymous";
 
           const ctx = canvas.getContext("2d", { willReadFrequently: true });
           let drawW = 0;
@@ -565,6 +581,7 @@ export default function App() {
               videoLoopRef.current = requestAnimationFrame(drawFrame);
             }
           };
+          videoDrawRef.current = drawFrame;
 
           const onLoadedMetadata = () => {
             if (settled) return;
@@ -729,10 +746,11 @@ export default function App() {
           setImageInfo({ name: label, width: hasil.width, height: hasil.height, src: s.url, kind });
           setMediaKind(kind);
           setImageReady(true);
-          if (kind === "video" && autoDownloadVideo && convertedVideoUrl) {
+          if (kind === "video" && autoDownloadVideo) {
+            const downloadUrl = convertedVideoUrl || s.url;
             const link = document.createElement("a");
             link.download = `${label.replace(/\.[^.]+$/, "")}-converted.mp4`;
-            link.href = convertedVideoUrl;
+            link.href = downloadUrl;
             link.click();
             flashNotice("Video MP4 diunduh otomatis.");
           }
